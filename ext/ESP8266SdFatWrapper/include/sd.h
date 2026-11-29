@@ -97,4 +97,8 @@ uint64_t sd_filesize64(int fd);
 int sd_seek64(int fd, int64_t offset, int whence);
 uint64_t sd_tell64(int fd);
 
+/* Volume size and free space in bytes. Returns 0 on success, -1 on error.
+ * May take a while on FAT32: the first call scans the whole FAT. */
+int sd_get_free_space(uint64_t *total, uint64_t *free, uint32_t *cluster_size);
+
 sd_cid_t sd_get_CID(void);

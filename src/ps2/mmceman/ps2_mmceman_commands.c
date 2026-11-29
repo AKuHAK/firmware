@@ -4,6 +4,8 @@
 #include <string.h>
 #include <sys/_default_fcntl.h>
 
+#include "pico/time.h"
+
 #include "sd.h"
 #include "config.h"
 
@@ -1314,6 +1316,80 @@ inline __attribute__((always_inline)) void __time_critical_func(ps2_mmceman_cmd_
     ps2_card_backend->respond(position8[0x0]); receiveOrNextCmd(&cmd);
 
     log(LOG_INFO, "%s: position: %llu\n", __func__, (long long unsigned int)op_data->position);
+
+    ps2_card_backend->respond(term);
+
+    mmceman_op_in_progress = false;
+    MP_CMD_END();
+}
+
+/* Longest time the devctl handler waits for MMCEMAN_FS_GETFREE before it
+ * answers "busy". The PS2 polls SIO2 for the whole packet, so keep it short. */
+#define MMCEMAN_DEVCTL_WAIT_US 100000
+
+/* 0x54 devctl, single packet:
+ * in:  0x03 subcommand
+ * out: 0x04 status (MMCEMAN_DEVCTL_*), 0x05-0x0c total bytes, 0x0d-0x14 free bytes,
+ *      0x15-0x18 cluster size (all big endian), 0x19 term
+ * GETFREE: the first request starts the count on the other core. If it is not
+ * done within MMCEMAN_DEVCTL_WAIT_US the status is BUSY and the PS2 asks again;
+ * the next request returns the finished result. */
+inline __attribute__((always_inline)) void __time_critical_func(ps2_mmceman_cmd_fs_devctl)(void)
+{
+    uint8_t cmd;
+    uint8_t subcmd;
+    uint8_t status = MMCEMAN_DEVCTL_UNSUPPORTED;
+    uint64_t total = 0;
+    uint64_t free = 0;
+    uint32_t cluster_size = 0;
+
+    MP_CMD_START();
+    mmceman_op_in_progress = true;
+
+    ps2_card_backend->respond(0x0); receiveOrNextCmd(&cmd);    //padding
+    ps2_card_backend->respond(0x0); receiveOrNextCmd(&subcmd); //subcommand
+
+    op_data = ps2_mmceman_fs_get_op_data();
+
+    if (subcmd == MMCEMAN_DEVCTL_GETFREE) {
+        if (!op_data->vol_ready && ps2_mmceman_fs_get_operation() == MMCEMAN_FS_NONE) {
+            MP_SIGNAL_OP();
+            ps2_mmceman_fs_signal_operation(MMCEMAN_FS_GETFREE);
+        }
+
+        if (ps2_mmceman_fs_get_operation() == MMCEMAN_FS_GETFREE) {
+            uint64_t start = time_us_64();
+            while (ps2_mmceman_fs_get_operation() == MMCEMAN_FS_GETFREE &&
+                   time_us_64() - start < MMCEMAN_DEVCTL_WAIT_US) {
+                sleep_us(10);
+            }
+        }
+
+        if (op_data->vol_ready) {
+            status = op_data->vol_rv == 0 ? MMCEMAN_DEVCTL_OK : MMCEMAN_DEVCTL_ERROR;
+            total = op_data->vol_total;
+            free = op_data->vol_free;
+            cluster_size = op_data->vol_cluster_size;
+            op_data->vol_ready = 0;
+        } else {
+            status = MMCEMAN_DEVCTL_BUSY;
+        }
+    }
+
+    ps2_card_backend->respond(status); receiveOrNextCmd(&cmd);
+    for (int shift = 56; shift >= 0; shift -= 8) {
+        ps2_card_backend->respond((uint8_t)(total >> shift)); receiveOrNextCmd(&cmd);
+    }
+    for (int shift = 56; shift >= 0; shift -= 8) {
+        ps2_card_backend->respond((uint8_t)(free >> shift)); receiveOrNextCmd(&cmd);
+    }
+    ps2_card_backend->respond(cluster_size >> 24); receiveOrNextCmd(&cmd);
+    ps2_card_backend->respond(cluster_size >> 16); receiveOrNextCmd(&cmd);
+    ps2_card_backend->respond(cluster_size >> 8);  receiveOrNextCmd(&cmd);
+    ps2_card_backend->respond(cluster_size);       receiveOrNextCmd(&cmd);
+
+    log(LOG_INFO, "%s: sub %u, status %u, total %llu, free %llu\n", __func__, subcmd, status,
+        (long long unsigned int)total, (long long unsigned int)free);
 
     ps2_card_backend->respond(term);
 

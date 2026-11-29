@@ -210,6 +210,7 @@ static void __time_critical_func(mc_main_loop)(void) {
                 case MMCEMAN_CMD_FS_RENAME: ps2_mmceman_cmd_fs_rename(); break;
 
                 case MMCEMAN_CMD_FS_LSEEK64: ps2_mmceman_cmd_fs_lseek64(); break;
+                case MMCEMAN_CMD_FS_DEVCTL: ps2_mmceman_cmd_fs_devctl(); break;
                 case MMCEMAN_CMD_FS_READ_SECTOR: ps2_mmceman_cmd_fs_read_sector(); break;
                 default: log(LOG_WARN, "Unknown Subcommand: %02x\n", cmd); break;
             }

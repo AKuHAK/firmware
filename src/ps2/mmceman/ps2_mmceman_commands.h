@@ -32,6 +32,16 @@
 #define MMCEMAN_CMD_FS_RENAME 0x4e
 
 #define MMCEMAN_CMD_FS_LSEEK64 0x53
+#define MMCEMAN_CMD_FS_DEVCTL 0x54
+
+/* MMCEMAN_CMD_FS_DEVCTL subcommands */
+#define MMCEMAN_DEVCTL_GETFREE 0x01
+
+/* MMCEMAN_CMD_FS_DEVCTL status byte */
+#define MMCEMAN_DEVCTL_OK 0x00
+#define MMCEMAN_DEVCTL_BUSY 0x01
+#define MMCEMAN_DEVCTL_ERROR 0x02
+#define MMCEMAN_DEVCTL_UNSUPPORTED 0x03
 
 #define MMCEMAN_CMD_FS_READ_SECTOR 0x58
 
@@ -64,6 +74,7 @@ extern void ps2_mmceman_cmd_fs_dopen(void);
 extern void ps2_mmceman_cmd_fs_dread(void);
 extern void ps2_mmceman_cmd_fs_getstat(void);
 extern void ps2_mmceman_cmd_fs_lseek64(void);
+extern void ps2_mmceman_cmd_fs_devctl(void);
 extern void ps2_mmceman_cmd_fs_rename(void);
 
 extern void ps2_mmceman_cmd_fs_read_sector(void);

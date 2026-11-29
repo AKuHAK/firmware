@@ -63,6 +63,10 @@ else()
     target_compile_definitions(sd_fat PRIVATE NUM_FILES=8)
 endif()
 
+# Keep the FAT16/FAT32 free cluster count up to date after the first scan,
+# so MMCE free space queries do not have to read the whole FAT every time.
+target_compile_definitions(sd_fat PUBLIC MAINTAIN_FREE_CLUSTER_COUNT=1)
+
 
 add_library(ssd1306 STATIC ${CMAKE_CURRENT_SOURCE_DIR}/ssd1306/ssd1306.c)
 target_link_libraries(ssd1306 pico_stdlib hardware_i2c hardware_dma)

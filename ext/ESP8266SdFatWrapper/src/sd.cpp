@@ -97,6 +97,23 @@ extern "C" bool sd_unmount(void) {
 }
 
 extern "C" bool sd_remount(void) { return sd.volumeBegin(); }
+extern "C" int sd_get_free_space(uint64_t *total, uint64_t *free, uint32_t *cluster_size) {
+    uint32_t bpc = sd.bytesPerCluster();
+    uint32_t clusters = sd.clusterCount();
+    /* FAT returns int32_t -1 on error, exFAT returns uint32_t */
+    int64_t free_clusters = sd.fatType() == FAT_TYPE_EXFAT
+        ? (int64_t)(uint32_t)sd.freeClusterCount()
+        : (int64_t)(int32_t)sd.freeClusterCount();
+
+    if (bpc == 0 || clusters == 0 || free_clusters < 0)
+        return -1;
+
+    *total = (uint64_t)clusters * bpc;
+    *free = (uint64_t)free_clusters * bpc;
+    *cluster_size = bpc;
+    return 0;
+}
+
 extern "C" uint32_t sd_sector_count(void) { return sd.card()->sectorCount(); }
 extern "C" bool sd_read_sector(uint32_t sector, uint8_t *dst) {
     while (sd.card()->isBusy()) tight_loop_contents();

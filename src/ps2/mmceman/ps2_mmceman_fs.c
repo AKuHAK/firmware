@@ -61,6 +61,8 @@ void ps2_mmceman_fs_init(void)
 
     op_data.transfer_failed = 0;
 
+    op_data.vol_ready = 0;
+
     memset((void*)op_data.chunk_state, 0, sizeof(op_data.chunk_state));
 
     if (!mmceman_fs_crit.spin_lock)
@@ -356,6 +358,18 @@ void ps2_mmceman_fs_run(void)
 
         case MMCEMAN_FS_RENAME:
             op_data.rv = sd_rename((const char*)op_data.buffer[0], (const char*)op_data.buffer[1]);
+            mmceman_fs_operation = MMCEMAN_FS_NONE;
+        break;
+
+        /* Can take a few seconds on a large FAT32 card (first full FAT scan),
+         * so the command handler does not wait for it: see ps2_mmceman_cmd_fs_devctl */
+        case MMCEMAN_FS_GETFREE:
+            op_data.vol_rv = sd_get_free_space((uint64_t*)&op_data.vol_total,
+                                               (uint64_t*)&op_data.vol_free,
+                                               (uint32_t*)&op_data.vol_cluster_size);
+            log(LOG_INFO, "Free space: rv %i, total %llu, free %llu, cluster %u\n", op_data.vol_rv,
+                (long long unsigned int)op_data.vol_total, (long long unsigned int)op_data.vol_free, op_data.vol_cluster_size);
+            op_data.vol_ready = 1;
             mmceman_fs_operation = MMCEMAN_FS_NONE;
 
         default:

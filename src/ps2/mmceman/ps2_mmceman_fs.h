@@ -30,6 +30,7 @@
 #define MMCEMAN_FS_LSEEK64 0x10
 #define MMCEMAN_FS_RESET 0x11
 #define MMCEMAN_FS_RENAME 0x12
+#define MMCEMAN_FS_GETFREE 0x13
 
 #define CHUNK_SIZE 256
 #define CHUNK_COUNT 15
@@ -78,6 +79,13 @@ typedef struct ps2_mmceman_fs_op_data_t {
     ps2_mmceman_fs_read_ahead_t read_ahead;
 
     ps2_fileio_stat_t fileio_stat;
+
+    /* MMCEMAN_FS_GETFREE result, valid while vol_ready != 0 */
+    int      vol_rv;
+    uint64_t vol_total;
+    uint64_t vol_free;
+    uint32_t vol_cluster_size;
+    volatile uint8_t vol_ready;
 } ps2_mmceman_fs_op_data_t;
 
 extern critical_section_t mmceman_fs_crit; //used to lock writes to chunk_state (mmceman_commands <-> ps2_mmceman_fs)
