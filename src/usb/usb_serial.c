@@ -7,6 +7,7 @@
 #include "pico/stdio_usb.h"
 #include "pico/time.h"
 #include "tusb.h"
+#include "usb_dbgcon.h"
 
 /*
  * The firmware links tinyusb_device itself (MCA needs its own driver and
@@ -63,8 +64,10 @@ static stdio_driver_t stdio_usb_guarded = {
 };
 
 static void background_worker_irq(void) {
-    if (!stdio_busy)
+    if (!stdio_busy) {
         tud_task_ext(0, false);
+        usb_dbgcon_task();
+    }
 }
 
 static bool background_timer_cb(repeating_timer_t *timer) {

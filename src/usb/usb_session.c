@@ -7,6 +7,7 @@
 #include "pico/time.h"
 #include "settings.h"
 #include "tusb.h"
+#include "usb_dbgcon.h"
 #include "usb_drivers.h"
 #include "usb_serial.h"
 
@@ -64,8 +65,10 @@ bool usb_session_continue(bool mode_running) {
 }
 
 void usb_session_poll(void) {
-    if (!usb_serial_in_background())
+    if (!usb_serial_in_background()) {
         tud_task_ext(0, false);
+        usb_dbgcon_task();
+    }
 }
 
 void usb_session_end_mode(void) {
@@ -88,7 +91,7 @@ usbd_class_driver_t const *usbd_app_driver_get_cb(uint8_t *driver_count) {
 
 /* Serial profile: a 1200 baud "touch" reboots into BOOTSEL (Arduino style). */
 void tud_cdc_line_coding_cb(uint8_t interface_number, cdc_line_coding_t const *coding) {
-    (void)interface_number;
-    if (coding->bit_rate == 1200)
+    /* Only the firmware's own port: the PS2 console may use any rate. */
+    if (interface_number == 0 && coding->bit_rate == 1200)
         rom_reset_usb_boot_extra(-1, 0, false);
 }

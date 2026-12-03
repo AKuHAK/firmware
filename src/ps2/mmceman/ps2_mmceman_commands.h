@@ -13,6 +13,27 @@
 #define MMCEMAN_RESET 0x9
 #define MMCEMAN_SET_CARD_CHANNEL 0xa
 
+/*
+ * Debug console over the USB port (usb_dbgcon.c), one exchange per command:
+ *   PS2:  8B 70 00 wlen data[wlen] rmax 00 00[rmax]
+ *   card: FF AA flags 00 00[wlen] 00 n data[rmax] FF
+ * flags bit0: a terminal is open on the host. The card takes the wlen bytes
+ * (dropping what does not fit in its buffer) and returns n <= rmax bytes the
+ * host typed; data past n is padding. 7 + wlen + rmax <= 255.
+ */
+#define MMCEMAN_DBG_IO 0x70
+#define MMCEMAN_DBG_FLAG_HOST_OPEN 0x01
+
+/*
+ * Capabilities, answered to the reserved byte of MMCEMAN_PING (older
+ * firmware answers 0x00 there). The high nibble is a signature so that a
+ * device answering garbage is not taken for one with the commands.
+ */
+#define MMCEMAN_CAPS_SIGNATURE 0xD0
+#define MMCEMAN_CAP_DBG_IO     0x01
+#define MMCEMAN_CAP_GETFREE    0x02
+#define MMCEMAN_CAPS (MMCEMAN_CAPS_SIGNATURE | MMCEMAN_CAP_DBG_IO | MMCEMAN_CAP_GETFREE)
+
 //TEMP
 #define MMCEMAN_SWITCH_BOOTCARD 0x20
 #define MMCEMAN_UNMOUNT_BOOTCARD 0x30
@@ -60,6 +81,7 @@ extern void ps2_mmceman_cmd_set_gameid(void);
 extern void ps2_mmceman_cmd_unmount_bootcard(void);
 extern void ps2_mmceman_cmd_reset(void);
 extern void ps2_mmceman_cmd_set_card_channel(void);
+extern void ps2_mmceman_cmd_dbg_io(void);
 
 extern void ps2_mmceman_cmd_fs_open(void);
 extern void ps2_mmceman_cmd_fs_close(void);

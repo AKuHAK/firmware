@@ -19,6 +19,9 @@
 #include "ps2_mmceman_debug.h"
 #include "ps2_mmceman_fs.h"
 
+#include "usb_dbgcon.h"
+#include "hardware/sync.h"
+
 #include "game_db/game_db.h"
 
 #include "debug.h"
@@ -71,7 +74,7 @@ static bool __time_critical_func(ps2_mmceman_receive_path)(volatile uint8_t *buf
 inline __attribute__((always_inline)) void __time_critical_func(ps2_mmceman_cmd_ping)(void)
 {
     uint8_t cmd;
-    ps2_card_backend->respond(0x0); receiveOrNextCmd(&cmd); //reserved byte
+    ps2_card_backend->respond(MMCEMAN_CAPS); receiveOrNextCmd(&cmd); //reserved byte, answered with capabilities
     ps2_card_backend->respond(MMCE_PROTOCOL_VER);  receiveOrNextCmd(&cmd); //protocol version
     ps2_card_backend->respond(MMCE_PRODUCT_ID);    receiveOrNextCmd(&cmd); //product ID
     ps2_card_backend->respond(MMCE_REVISION);      receiveOrNextCmd(&cmd); //product revision number
@@ -273,6 +276,49 @@ inline __attribute__((always_inline)) void __time_critical_func(ps2_mmceman_cmd_
     mmceman_cmd = MMCEMAN_SET_CARD_CHANNEL;  //set after setting mode and cnum
 }
 
+
+inline __attribute__((always_inline)) void __time_critical_func(ps2_mmceman_cmd_dbg_io)(void)
+{
+    uint8_t cmd;
+    uint8_t wlen;
+    uint8_t rmax;
+    uint8_t n;
+    uint32_t head, tail;
+
+    ps2_card_backend->respond(dbgcon.host_open ? MMCEMAN_DBG_FLAG_HOST_OPEN : 0x0);
+    receiveOrNextCmd(&cmd); //reserved byte
+    ps2_card_backend->respond(0x0); receiveOrNextCmd(&wlen);
+
+    /* PS2 -> host: published once the whole block is in */
+    head = dbgcon.tx_head;
+    tail = dbgcon.tx_tail;
+    for (int i = 0; i < wlen; i++) {
+        ps2_card_backend->respond(0x0); receiveOrNextCmd(&cmd);
+        if (head - tail < DBGCON_TX_SIZE)
+            dbgcon.tx[head++ & (DBGCON_TX_SIZE - 1)] = cmd;
+        else
+            dbgcon.tx_dropped++;
+    }
+    __dmb();
+    dbgcon.tx_head = head;
+
+    ps2_card_backend->respond(0x0); receiveOrNextCmd(&rmax);
+
+    /* host -> PS2: consumed only when the exchange completes */
+    head = dbgcon.rx_head;
+    tail = dbgcon.rx_tail;
+    __dmb();
+    n = (head - tail < rmax) ? (uint8_t)(head - tail) : rmax;
+    ps2_card_backend->respond(n); receiveOrNextCmd(&cmd);
+    for (int i = 0; i < rmax; i++) {
+        ps2_card_backend->respond(i < n ? dbgcon.rx[(tail + i) & (DBGCON_RX_SIZE - 1)] : 0x0);
+        receiveOrNextCmd(&cmd);
+    }
+    __dmb();
+    dbgcon.rx_tail = tail + n;
+
+    ps2_card_backend->respond(term);
+}
 
 inline __attribute__((always_inline)) void __time_critical_func(ps2_mmceman_cmd_fs_open)(void)
 {

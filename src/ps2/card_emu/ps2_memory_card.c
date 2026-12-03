@@ -195,6 +195,7 @@ static void __time_critical_func(mc_main_loop)(void) {
                 case MMCEMAN_UNMOUNT_BOOTCARD: ps2_mmceman_cmd_unmount_bootcard(); break;
                 case MMCEMAN_RESET: ps2_mmceman_cmd_reset(); break;
                 case MMCEMAN_SET_CARD_CHANNEL: ps2_mmceman_cmd_set_card_channel(); break;
+                case MMCEMAN_DBG_IO: ps2_mmceman_cmd_dbg_io(); break;
                 case MMCEMAN_CMD_FS_OPEN: ps2_mmceman_cmd_fs_open(); break;
                 case MMCEMAN_CMD_FS_CLOSE: ps2_mmceman_cmd_fs_close(); break;
                 case MMCEMAN_CMD_FS_READ: ps2_mmceman_cmd_fs_read(); break;

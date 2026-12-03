@@ -14,6 +14,10 @@
 #define CDC_EP_NOTIF 0x81
 #define CDC_EP_OUT   0x02
 #define CDC_EP_IN    0x82
+/* PS2 debug console (usb_dbgcon.c); 0x03/0x83 belong to MSC */
+#define CON_EP_NOTIF 0x84
+#define CON_EP_OUT   0x05
+#define CON_EP_IN    0x85
 
 /*
  * The Serial and storage profiles match pico-sdk's stdio_usb descriptors,
@@ -68,14 +72,16 @@ uint8_t const *tud_descriptor_device_cb(void) {
 enum {
     ITF_CDC = 0,
     ITF_CDC_DATA,
-    ITF_RESET,
+    ITF_RESET,      /* stays 2: the MS OS 2.0 descriptor names it */
+    ITF_CON,
+    ITF_CON_DATA,
     ITF_PICO_TOTAL,
     ITF_MCA = 0,
 };
 
 #define MCA_DESC_LEN (9 + 7 + 7 + 7)
 #define MCA_TOTAL_LEN (TUD_CONFIG_DESC_LEN + MCA_DESC_LEN)
-#define PICO_TOTAL_LEN (TUD_CONFIG_DESC_LEN + TUD_CDC_DESC_LEN + 9)
+#define PICO_TOTAL_LEN (TUD_CONFIG_DESC_LEN + 2 * TUD_CDC_DESC_LEN + 9)
 
 #define MCA_INTERFACE_DESCRIPTOR \
     9, TUSB_DESC_INTERFACE, ITF_MCA, 0, 3, 0xff, 0x00, 0xff, 0, \
@@ -93,6 +99,7 @@ static uint8_t const desc_pico[] = {
     TUD_CDC_DESCRIPTOR(ITF_CDC, 4, CDC_EP_NOTIF, 8, CDC_EP_OUT, CDC_EP_IN, 64),
     9, TUSB_DESC_INTERFACE, ITF_RESET, 0, 0, TUSB_CLASS_VENDOR_SPECIFIC,
         RESET_INTERFACE_SUBCLASS, RESET_INTERFACE_PROTOCOL, 5,
+    TUD_CDC_DESCRIPTOR(ITF_CON, 6, CON_EP_NOTIF, 8, CON_EP_OUT, CON_EP_IN, 64),
 };
 
 #define STORAGE_TOTAL_LEN (PICO_TOTAL_LEN + TUD_MSC_DESC_LEN)
@@ -101,6 +108,7 @@ static uint8_t const desc_storage[] = {
     TUD_CDC_DESCRIPTOR(ITF_CDC, 4, CDC_EP_NOTIF, 8, CDC_EP_OUT, CDC_EP_IN, 64),
     9, TUSB_DESC_INTERFACE, ITF_RESET, 0, 0, TUSB_CLASS_VENDOR_SPECIFIC,
         RESET_INTERFACE_SUBCLASS, RESET_INTERFACE_PROTOCOL, 5,
+    TUD_CDC_DESCRIPTOR(ITF_CON, 6, CON_EP_NOTIF, 8, CON_EP_OUT, CON_EP_IN, 64),
     TUD_MSC_DESCRIPTOR(ITF_PICO_TOTAL, 0, 0x03, 0x83, 64),
 };
 
@@ -115,7 +123,7 @@ uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid) {
     static uint16_t desc[20];
     static char serial[PICO_UNIQUE_BOARD_ID_SIZE_BYTES * 2 + 1];
     static char const *const strings[] = {
-        NULL, "Raspberry Pi", "Pico", serial, "Board CDC", "Reset",
+        NULL, "Raspberry Pi", "Pico", serial, "Board CDC", "Reset", "PS2 Console",
     };
     uint8_t len = 0;
 
