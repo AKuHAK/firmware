@@ -22,12 +22,165 @@ extern "C" {
     #define NUM_FILES 16
 #endif
 
+#include "extent_map.h"
+
 static SdFat sd;
 static File files[NUM_FILES + 1];
 static bool initialized = false;
+static ExtentMapPool extentMaps;
+
+struct SdFatChainCtx {
+    uint8_t  fatType;
+    uint32_t fatStartSector;
+    uint32_t lastCluster;
+    uint32_t cachedSector;
+    bool     synced;
+    int      fd;
+    uint8_t  sectorBuf[512];
+};
+
+static int sd_fat_next(void* vctx, uint32_t cur, uint32_t* next) {
+    SdFatChainCtx* ctx = reinterpret_cast<SdFatChainCtx*>(vctx);
+    if (cur < 2 || cur > ctx->lastCluster) {
+        return -1;
+    }
+    if (!ctx->synced) {
+        files[ctx->fd].sync();
+        ctx->synced = true;
+    }
+
+    uint32_t fatSector;
+    uint32_t offset;
+    if (ctx->fatType == FAT_TYPE_EXFAT || ctx->fatType == FAT_TYPE_FAT32) {
+        fatSector = ctx->fatStartSector + (cur >> 7);
+        offset = (cur & 0x7Fu) << 2;
+    } else if (ctx->fatType == FAT_TYPE_FAT16) {
+        fatSector = ctx->fatStartSector + (cur >> 8);
+        offset = (cur & 0xFFu) << 1;
+    } else {
+        return -1;
+    }
+
+    if (fatSector != ctx->cachedSector) {
+        while (sd.card()->isBusy()) {
+            tight_loop_contents();
+        }
+        if (!sd.card()->readSector(fatSector, ctx->sectorBuf)) {
+            return -1;
+        }
+        ctx->cachedSector = fatSector;
+    }
+
+    const uint8_t* p = ctx->sectorBuf + offset;
+    uint32_t val;
+    if (ctx->fatType == FAT_TYPE_EXFAT) {
+        val = (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+        if (val >= 0xFFFFFFF8u) {
+            return 0;
+        }
+    } else if (ctx->fatType == FAT_TYPE_FAT32) {
+        val = ((uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24)) & 0x0FFFFFFFu;
+        if (val >= 0x0FFFFFF8u) {
+            return 0;
+        }
+    } else {
+        val = (uint32_t)p[0] | ((uint32_t)p[1] << 8);
+        if (val >= 0xFFF8u) {
+            return 0;
+        }
+    }
+
+    if (val < 2 || val > ctx->lastCluster) {
+        return -1;
+    }
+    *next = val;
+    return 1;
+}
+
+static int sd_seek_impl(int fd, int64_t offset, int whence) {
+    if (fd < 0 || fd >= NUM_FILES || !files[fd].isOpen()) {
+        return -1;
+    }
+    if (!files[fd].isFile()) {
+        if (whence == 0) {
+            return files[fd].seekSet((uint64_t)offset) != true;
+        } else if (whence == 1) {
+            return files[fd].seekCur(offset) != true;
+        } else if (whence == 2) {
+            return files[fd].seekEnd(offset) != true;
+        }
+        return 1;
+    }
+
+    int64_t target;
+    if (whence == 0) {
+        target = offset;
+    } else if (whence == 1) {
+        target = (int64_t)files[fd].curPosition() + offset;
+    } else if (whence == 2) {
+        target = (int64_t)files[fd].fileSize() + offset;
+    } else {
+        return 1;
+    }
+
+    if (target < 0 || (uint64_t)target > files[fd].fileSize()) {
+        return 1;
+    }
+    if ((uint64_t)target == files[fd].curPosition()) {
+        return 0;
+    }
+    if (target == 0 || files[fd].isContiguous()) {
+        return files[fd].seekSet((uint64_t)target) != true;
+    }
+
+    uint32_t bpc = sd.bytesPerCluster();
+    uint32_t spc = sd.sectorsPerCluster();
+    uint8_t fatType = sd.fatType();
+    uint32_t firstSec = files[fd].firstSector();
+    uint32_t dataStart = sd.dataStartSector();
+    uint32_t clusterCount = sd.clusterCount();
+
+    if (bpc != 0 && (bpc & (bpc - 1)) == 0 &&
+        spc != 0 && (spc & (spc - 1)) == 0 &&
+        (fatType == FAT_TYPE_EXFAT || fatType == FAT_TYPE_FAT32 || fatType == FAT_TYPE_FAT16) &&
+        firstSec >= dataStart && clusterCount > 0) {
+        uint8_t bpcShift = (uint8_t)__builtin_ctz(bpc);
+        uint8_t spcShift = (uint8_t)__builtin_ctz(spc);
+        uint32_t targetCluster = (uint32_t)(((uint64_t)target - 1) >> bpcShift);
+
+        if (!extentMaps.has(fd) && files[fd].curPosition() > 0) {
+            uint32_t curClusterIdx = (uint32_t)((files[fd].curPosition() - 1) >> bpcShift);
+            if (targetCluster == curClusterIdx || targetCluster == curClusterIdx + 1) {
+                return files[fd].seekSet((uint64_t)target) != true;
+            }
+        }
+
+        uint32_t firstCluster = ((firstSec - dataStart) >> spcShift) + 2;
+        SdFatChainCtx ctx;
+        ctx.fatType = fatType;
+        ctx.fatStartSector = sd.fatStartSector();
+        ctx.lastCluster = clusterCount + 1;
+        ctx.cachedSector = 0xFFFFFFFFu;
+        ctx.synced = false;
+        ctx.fd = fd;
+
+        uint32_t diskCluster = 0;
+        if (extentMaps.resolve(fd, firstCluster, targetCluster, sd_fat_next, &ctx, &diskCluster)) {
+            fspos_t fpos;
+            fpos.position = (uint64_t)target;
+            fpos.cluster = diskCluster;
+            files[fd].fsetpos(&fpos);
+            return 0;
+        }
+        extentMaps.invalidate(fd);
+    }
+
+    return files[fd].seekSet((uint64_t)target) != true;
+}
 
 extern "C" void sd_init() {
     if (!initialized) {
+        extentMaps.resetAll();
         SD_PERIPH.setRX(SD_MISO);
         SD_PERIPH.setTX(SD_MOSI);
         SD_PERIPH.setSCK(SD_SCK);
@@ -84,6 +237,7 @@ extern "C" bool sd_sync_device(void) {
 }
 
 extern "C" bool sd_unmount(void) {
+    extentMaps.resetAll();
     bool ok = true;
     for (size_t fd = 0; fd <= NUM_FILES; ++fd) {
         if (files[fd].isOpen()) {
@@ -154,6 +308,7 @@ extern "C" int sd_open(const char *path, int oflag) {
     if (!files[fd].isOpen())
         return -1;
 
+    extentMaps.invalidate(fd);
     return fd;
 }
 
@@ -163,6 +318,7 @@ extern "C" int sd_open(const char *path, int oflag) {
 extern "C" int sd_close(int fd) {
     CHECK_FD(fd);
 
+    extentMaps.invalidate(fd);
     return files[fd].close() != true;
 }
 
@@ -181,27 +337,21 @@ extern "C" int sd_read(int fd, void *buf, size_t count) {
 
 extern "C" int sd_write(int fd, void *buf, size_t count) {
     CHECK_FD(fd);
+    uint64_t prevSize = files[fd].fileSize();
     int retry = 5;
     size_t ret = files[fd].write(buf, count);
     while (ret != count && retry-- > 0) {
         ret = files[fd].write(buf, count);
+    }
+    if (files[fd].fileSize() != prevSize) {
+        extentMaps.invalidate(fd);
     }
 
     return ret;
 }
 
 extern "C" int sd_seek(int fd, int32_t offset, int whence) {
-    CHECK_FD(fd);
-
-    if (whence == 0) {
-        return files[fd].seekSet(offset) != true;
-    } else if (whence == 1) {
-        return files[fd].seekCur(offset) != true;
-    } else if (whence == 2) {
-        return files[fd].seekEnd(offset) != true;
-    }
-
-    return 1;
+    return sd_seek_impl(fd, (int64_t)offset, whence);
 }
 
 extern "C" uint32_t sd_tell(int fd) {
@@ -346,14 +496,7 @@ extern "C" uint64_t sd_tell64(int fd) {
 }
 
 extern "C" int sd_seek64(int fd, int64_t offset, int whence) {
-    if (whence == 0) {
-        return files[fd].seekSet((uint64_t)offset) != true;
-    } else if (whence == 1) {
-        return files[fd].seekCur(offset) != true;
-    } else if (whence == 2) {
-        return files[fd].seekEnd(offset) != true;
-    }
-    return 1;
+    return sd_seek_impl(fd, offset, whence);
 }
 
 extern "C" sd_cid_t sd_get_CID(void) {
