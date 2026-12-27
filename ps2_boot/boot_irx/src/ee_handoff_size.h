@@ -1,1 +1,1 @@
-#define EE_SHIM_BYTES 3584u
+#define EE_SHIM_BYTES 1584u

@@ -76,7 +76,7 @@ static inline void __time_critical_func(push_op)(volatile ps2_mcdi_page_t* op) {
      * writes and erases must never be dropped. */
     const bool droppable = (op->page_state == PAGE_READ_REQ)
                         || (op->page_state == PAGE_READ_AHEAD_REQ);
-    uint32_t spin = 500000U;
+    uint32_t spin = 5000000U;
     while (true) {
         critical_section_enter_blocking(&crit);
         if (!queue_full) {
@@ -221,7 +221,7 @@ void __time_critical_func(ps2_mc_data_interface_setup_read_page)(uint32_t page, 
                         critical_section_exit(&crit);
                     } else {
                         {   /* bounded: core 0 may be busy flushing the OLED */
-                            uint32_t spin = 500000U;
+                            uint32_t spin = 5000000U;
                             while ((curr_read->page_state == PAGE_READ_REQ) && spin--) {tight_loop_contents();}
                         }
                         log(LOG_TRACE, "%s setting up read for %u\n", __func__, page);

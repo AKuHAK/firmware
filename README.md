@@ -21,6 +21,8 @@ working as usual.
 The exploit runs very early, **before the PS2 boot logo (splash screen)**, so
 that screen is skipped and your launcher comes up directly.
 
+Detailed Russian documentation on architecture, page map, building, and PCSX2 testing is in [OPENGATE.md](OPENGATE.md).
+
 OpenGate has been tested and confirmed working with **BIOS 1.50, 1.60, 2.00, 2.20 and 2.30**.
 
 Support for **BIOS 1.10, 1.20, 1.70, 1.90 and 2.50**

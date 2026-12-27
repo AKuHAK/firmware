@@ -14,6 +14,7 @@ option(SD2PSX_WITH_PSRAM "Build SD2PSX with PSRAM support" ON)
 option(SD2PSX_WITH_GUI   "Build SD2PSX with GUI support" ON)
 option(SD2PSX_WITH_LED   "Build SD2PSX with LED support" OFF)
 option(DEBUG_USB_UART "Activate UART over USB for debugging" OFF)
+option(OPENGATE_DEBUG_LOGS "Write OpenGate boot logs to SD card" OFF)
 
 # variants
 include(misc/variants.cmake)
@@ -124,6 +125,9 @@ target_compile_options(sd2psx_common
 
 target_compile_definitions(sd2psx_common PUBLIC
                             USE_SPI_ARRAY_TRANSFER=1)
+if (NOT OPENGATE_DEBUG_LOGS)
+    target_compile_definitions(sd2psx_common PUBLIC "OPENGATE_QUIET=1")
+endif()
 if (SD2PSX_WITH_PSRAM)
     target_compile_definitions(sd2psx_common PUBLIC "WITH_PSRAM=1")
 endif()

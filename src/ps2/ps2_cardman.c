@@ -83,10 +83,15 @@ void __time_critical_func(ps2_cardman_opengate_notify_auth_reset)(void) {
 bool __time_critical_func(ps2_cardman_opengate_auth_pending)(void) {
     return __atomic_load_n(&opengate_auth_req,__ATOMIC_ACQUIRE)!=0;
 }
-bool ps2_cardman_builtin_active(void) { return opengate_active; }
-bool ps2_cardman_opengate_switch_pending(void) { return opengate_pending; }
+bool ps2_cardman_builtin_active(void) {
+    return __atomic_load_n(&opengate_active, __ATOMIC_ACQUIRE);
+}
+bool ps2_cardman_opengate_switch_pending(void) {
+    return __atomic_load_n(&opengate_pending, __ATOMIC_ACQUIRE);
+}
 void ps2_cardman_builtin_elf_closed(void) {
-    if (opengate_active && !ps2_mc_opengate_raw_reads()) opengate_finished = true;
+    if (__atomic_load_n(&opengate_active, __ATOMIC_ACQUIRE) && !ps2_mc_opengate_raw_reads())
+        opengate_finished = true;
 }
 void ps2_cardman_opengate_notify_reset(void) {
     __atomic_store_n(&opengate_reset_req, true, __ATOMIC_RELAXED);
@@ -729,8 +734,8 @@ void ps2_cardman_open(void) {
          * invalidate: cancel the "ignore next 5 mcman requests" ramp, it would
          * eat the BIOS's 0x11/0xF3 auth start. */
         mmceman_mcman_retry_counter = 0;
-        opengate_pending = false;
-        opengate_active = true;
+        __atomic_store_n(&opengate_pending, false, __ATOMIC_RELEASE);
+        __atomic_store_n(&opengate_active, true, __ATOMIC_RELEASE);
         opengate_finished = false;
         cardman_fd = -1;
         card_size = PS2_CARD_SIZE_64M;
@@ -793,7 +798,8 @@ void ps2_cardman_open(void) {
 
 void ps2_cardman_close(void) {
     if (opengate_active) {
-        opengate_active = opengate_finished = false;
+        __atomic_store_n(&opengate_active, false, __ATOMIC_RELEASE);
+        opengate_finished = false;
         opengate_builtin_reset();
         ps2_mc_opengate_mount(false);
         return;

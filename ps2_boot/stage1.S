@@ -31,11 +31,14 @@ copy_spare:
     bnez $t2,copy_spare
     addiu $t0,$t0,1
 copied:
-    # Validate cluster->raw JAL against the inner spare-copy return address.
+    # Accept caller return address anywhere in 0x00040000..0x0007FFFF
+    # (covers early MCMAN 1.00/1.01, standard 1.10-2.50, DEX, DESR).
     lw $t1,0x9c($sp)
-    li $t0,5
+    nop
     srl $t2,$t1,16
-    bne $t0,$t2,return_copy
+    addiu $t2,$t2,-4
+    sltiu $t2,$t2,4
+    beqz $t2,return_copy
     addiu $t3,$ra,0x58
     sll $t3,$t3,3
     srl $t3,$t3,5
@@ -70,7 +73,7 @@ after_raw:
     sw $s5,0x61c($sp)
     sw $s6,0x620($sp)
     sw $s7,0x624($sp)
-    sw $s8,0x628($sp)
+    sw $fp,0x628($sp)
     ori $t0,$zero,0x8fe0
     addiu $t1,$sp,0x20
     li $t2,256
@@ -103,30 +106,51 @@ stage1_relocated:
     nop
     sll $s4,$s4,6
     srl $s4,$s4,4
+    # Dynamically locate SYSMEM export table (magic 0x41c00000 + "sysmem\0\0")
+    # and call AllocSysMemory (ordinal 4, offset 36).
+    li $t1,0x0800
+    li $t2,0x10000
+    lui $t3,0x41c0
+    lui $t4,0x6d73
+    ori $t4,$t4,0x7973     # "sysm" (little-endian: 's','y','s','m' = 0x6d737973)
+    li $t5,0x6d65          # "em\0\0"
+find_sysmem:
+    lw $t6,0($t1)
+    nop
+    bne $t6,$t3,next_sysmem
+    nop
+    lw $t6,12($t1)
+    lw $t7,16($t1)
+    bne $t6,$t4,next_sysmem
+    nop
+    beq $t7,$t5,found_sysmem
+    nop
+next_sysmem:
+    addiu $t1,$t1,4
+    bne $t1,$t2,find_sysmem
+    nop
+    b relocated_halt
+    nop
+found_sysmem:
+    lw $t9,36($t1)         # AllocSysMemory (ordinal 4: 20 + 4*4 = 36)
     move $a0,$zero
     li $a1,0x6000
+    jalr $t9
     move $a2,$zero
-    jal 0xb1c
-    nop
     blez $v0,relocated_halt
     move $s0,$v0
-    move $a0,$zero
-    move $a1,$zero
-    li $a2,59200
-    jalr $s4
-    addiu $a3,$s0,0x5400
     li $s7,59550
-    move $s8,$s0
+    move $fp,$s0
 load_tramp:
     move $a0,$zero
     move $a1,$zero
     move $a2,$s7
     jalr $s4
-    move $a3,$s8
+    move $a3,$fp
     bnez $v0,relocated_halt
     nop
     addiu $s7,$s7,1
-    addiu $s8,$s8,512
+    addiu $fp,$fp,512
     li $t0,59554
     bne $s7,$t0,load_tramp
     nop

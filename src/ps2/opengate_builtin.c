@@ -96,7 +96,7 @@ unsigned opengate_builtin_trace_str(char *out, unsigned max) {
 }
 
 opengate_diag_t opengate_builtin_diag(void) {
-    return OPENGATE_DIAG_IDLE;
+    return diag;
 }
 
 void opengate_builtin_note_card_return(void) {
@@ -167,7 +167,7 @@ void opengate_builtin_mount(void) {
 
     if (elf_fd >= 0) {
         elf_size = sd_filesize(elf_fd);
-        if (elf_size > 0 && elf_size <= 16 * 1024 * 1024) { // Up to 16 MB
+        if (elf_size > 0 && elf_size <= OPENGATE_MAX_ELF_SIZE) {
             elf_pages = (elf_size + 511) / 512;
             log(LOG_INFO, "OpenGate: Mounted BOOT.ELF (%lu bytes, %lu pages)\n",
                 (unsigned long)elf_size, (unsigned long)elf_pages);
@@ -285,6 +285,10 @@ int opengate_builtin_write(uint32_t page, const void *data) {
  *   '.'          -> all 512 data bytes of ELF page 0-3 were clocked out */
 void __not_in_flash_func(opengate_builtin_note_request)(uint32_t page) {
     last_req_us = time_us_32();
+    if (page == OPENGATE_HANDOVER_PAGE) {
+        elf_done = true;
+        return;
+    }
     if (opengate_builtin_is_trace_page(page)) {
         trace_note(page);
         return;
@@ -295,12 +299,12 @@ void __not_in_flash_func(opengate_builtin_note_request)(uint32_t page) {
     uint32_t rel = page - OPENGATE_ELF_BASE_PAGE;
     if (rel < 4u)
         trace_push((char)('a' + rel));
-    else if (rel == elf_pages - 1u) {
+    else if (rel != elf_pages - 1u)
+        trace_once('+');
+    if (rel == elf_pages - 1u) {
         trace_once('$');
         elf_done = true;
     }
-    else
-        trace_once('+');
 }
 
 void __not_in_flash_func(opengate_builtin_note_delivered)(uint32_t page) {
