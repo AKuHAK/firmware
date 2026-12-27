@@ -5,6 +5,12 @@ import pathlib, re, struct, sys
 HERE = pathlib.Path(__file__).resolve().parent
 DATA_INC = HERE.parent / "src/ps2/opengate_builtin_data.inc"
 IRX_INC = HERE.parent / "src/ps2/opengate_boot_irx.inc"
+ECC_HEADER = HERE.parent / "src/ps2/card_emu/opengate_ecc_layout.h"
+
+CARD_PAGES = 16384
+IRX_BASE_PAGE = 10400
+ELF_BASE_PAGE = 10500
+MAX_ELF_PAGES = 16352 - ELF_BASE_PAGE
 
 ECC_TABLE = [
     0x00,0x87,0x96,0x11,0xa5,0x22,0x33,0xb4,0xb4,0x33,0x22,0xa5,0x11,0x96,0x87,0x00,
@@ -86,28 +92,37 @@ def main():
     pages = load_pages(DATA_INC)
     irx = load_irx(IRX_INC)
 
+    ecc_txt = ECC_HEADER.read_text()
+    trig_page = int(re.search(r"OPENGATE_ECC_TRIGGER_PAGE\s+(\d+)u?", ecc_txt).group(1))
+    b9 = int(re.search(r"OPENGATE_ECC_B9\s+(0x[0-9a-fA-F]+)u?", ecc_txt).group(1), 0)
+    b10 = int(re.search(r"OPENGATE_ECC_B10\s+(0x[0-9a-fA-F]+)u?", ecc_txt).group(1), 0)
+    b11 = int(re.search(r"OPENGATE_ECC_B11\s+(0x[0-9a-fA-F]+)u?", ecc_txt).group(1), 0)
+
     for i in range(0, len(irx), 512):
-        pages[59490 + i // 512] = irx[i:i + 512].ljust(512, b"\x00")
+        pages[IRX_BASE_PAGE + i // 512] = irx[i:i + 512].ljust(512, b"\x00")
     if elf is not None:
+        max_bytes = MAX_ELF_PAGES * 512
+        if len(elf) > max_bytes:
+            sys.exit(f"BOOT.ELF too large for 8 MB card: {len(elf)} > {max_bytes} bytes")
         for i in range(0, len(elf), 512):
-            pages[60000 + i // 512] = elf[i:i + 512].ljust(512, b"\x00")
+            pages[ELF_BASE_PAGE + i // 512] = elf[i:i + 512].ljust(512, b"\x00")
 
     erased_page = b"\xff" * 528
     with out_path.open("wb") as f:
-        for pg in range(131072):
+        for pg in range(CARD_PAGES):
             data = pages.get(pg)
             if data is None:
                 f.write(erased_page)
             else:
                 spare = bytearray(calc_ecc12(data) + b"\xff\xff\xff\xff")
-                if pg == 201:
-                    spare[9] = 0x70
-                    spare[10] = 0x84
-                    spare[11] = 0xFB
+                if pg == trig_page:
+                    spare[9] = b9
+                    spare[10] = b10
+                    spare[11] = b11
                 f.write(data)
                 f.write(spare)
     elf_len = len(elf) if elf is not None else 0
-    print(f"wrote {out_path} ({131072 * 528} bytes), irx={len(irx)} B, elf={elf_len} B")
+    print(f"wrote {out_path} ({CARD_PAGES * 528} bytes, 8 MB), irx={len(irx)} B, elf={elf_len} B")
 
 
 if __name__ == "__main__":

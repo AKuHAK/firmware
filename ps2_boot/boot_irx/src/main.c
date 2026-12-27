@@ -25,8 +25,8 @@ static uint32_t og_raw, og_reboot_fn, og_reboot_data;
 #define READ_RAW_PAGE ((read_raw_page_t)og_raw)
 
 #define EE_HANDOFF_SHIM       0x01EF0000u
-#define EE_ELF_BASE_PAGE      60000u
-#define OPENGATE_HANDOVER_PAGE 59999u
+#define EE_ELF_BASE_PAGE      10500u
+#define OPENGATE_HANDOVER_PAGE 10499u
 #define EE_MIN_LOAD_ADDR      0x00100000u
 #define EE_STAGE_MIN          0x01000000u
 #define EE_LOAD_LIMIT         EE_HANDOFF_SHIM
@@ -92,7 +92,7 @@ static __attribute__((noinline)) int load_elf(uint32_t *rel) {
     uint32_t phoff = rd32(page_buf, 28);
     uint32_t phentsize = rd16(page_buf, 42);
     uint32_t phnum = rd16(page_buf, 44);
-    const uint32_t file_limit = (131072u - EE_ELF_BASE_PAGE) * 512u;
+    const uint32_t file_limit = (16352u - EE_ELF_BASE_PAGE) * 512u;
     if (phentsize != 32u || phnum == 0 || phnum > 8u ||
         phoff < 52u || (phoff & 3u) != 0 ||
         phoff > file_limit || phnum * 32u > file_limit - phoff)

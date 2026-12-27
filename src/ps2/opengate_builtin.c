@@ -192,7 +192,7 @@ static const uint8_t *lookup(uint32_t page) {
 }
 
 int opengate_builtin_read(uint32_t page, void *out, bool raw) {
-    if (page >= 131072u) return -1;
+    if (page >= OPENGATE_CARD_PAGES) return -1;
     if (!raw) {
         for (unsigned i = 0; i < used; i++) {
             if (scratch[i].page == page) {
@@ -244,9 +244,7 @@ int opengate_builtin_read(uint32_t page, void *out, bool raw) {
         return 0;
     }
 
-    const uint8_t *p = NULL;
-    if (!raw && (page == 254 || page == 57926 || page == 57927)) p = lookup(page | 0x80000000u);
-    if (!p) p = lookup(page);
+    const uint8_t *p = lookup(page);
     if (!p) { memset(out, 0xff, 512); return 0; }
     uint8_t *dst = out; unsigned n = 0;
     while (n < 512) {
@@ -266,7 +264,7 @@ int opengate_builtin_read(uint32_t page, void *out, bool raw) {
 }
 
 int opengate_builtin_write(uint32_t page, const void *data) {
-    if (page >= 131072u) return -1;
+    if (page >= OPENGATE_CARD_PAGES) return -1;
     opengate_log_write(page, data);
     unsigned i; for (i = 0; i < used; i++) if (scratch[i].page == page) break;
     if (i == used) { if (used == SCRATCH_PAGES) return -1; used++; scratch[i].page = page; }

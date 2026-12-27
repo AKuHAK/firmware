@@ -312,10 +312,10 @@ inline __attribute__((always_inline)) void __time_critical_func(ps2_mc_cmd_readD
                     readecc[3] = conquestECC & 0xFF;
                 }
                 b = readecc[readptr - PS2_PAGE_SIZE];
-                if (ps2_cardman_builtin_active() && opengate_policy.armed && read_sector == 201) {
-                    if (readptr == PS2_PAGE_SIZE + 9) b = 0x70;
-                    if (readptr == PS2_PAGE_SIZE + 10) b = 0x84;
-                    if (readptr == PS2_PAGE_SIZE + 11) b = 0xfb;
+                if (ps2_cardman_builtin_active() && opengate_policy.armed && read_sector == OPENGATE_ECC_TRIGGER_PAGE) {
+                    if (readptr == PS2_PAGE_SIZE + 9) b = OPENGATE_ECC_B9;
+                    if (readptr == PS2_PAGE_SIZE + 10) b = OPENGATE_ECC_B10;
+                    if (readptr == PS2_PAGE_SIZE + 11) b = OPENGATE_ECC_B11;
                 }
             }
 

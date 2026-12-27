@@ -7,8 +7,8 @@ _start:
     # RUNNING IN ALLOCATED RAM AT $s0 IN UNCACHED SEGMENT (0xA0000000 | $s0)
     # Inputs: $s0 = buffer, $s4 = RAW_READER, $sp = stack (0x60c($sp) = active desc)
 
-    # 1. READ BOOT.IRX (IRX_PAGES pages: 59490..) into $s0 + 0x800
-    li $s7,59490
+    # 1. READ BOOT.IRX (IRX_PAGES pages: 10400..) into $s0 + 0x800
+    li $s7,10400
     addiu $s3,$s0,0x800
 read_irx_loop:
     move $a0,$zero
@@ -20,12 +20,12 @@ read_irx_loop:
     nop
     addiu $s7,$s7,1
     addiu $s3,$s3,512
-    li $t0,59490 + IRX_PAGES
+    li $t0,10400 + IRX_PAGES
     bne $s7,$t0,read_irx_loop
     nop
 
-    # 2. READ RESTORE PAGES 59540 & 59541 into $s0 + 0x4c00
-    li $s7,59540
+    # 2. READ RESTORE PAGES 10440 & 10441 into $s0 + 0x4c00
+    li $s7,10440
     addiu $s3,$s0,0x4c00
 read_restore_loop:
     move $a0,$zero
@@ -37,7 +37,7 @@ read_restore_loop:
     nop
     addiu $s7,$s7,1
     addiu $s3,$s3,512
-    li $t0,59542
+    li $t0,10442
     bne $s7,$t0,read_restore_loop
     nop
 

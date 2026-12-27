@@ -162,7 +162,7 @@ static int mmce_open(void) {
     if (!mmce_active)
         return -1;
     int length = mmce_seek(0, 2);
-    if (length < 52 || (uint32_t)length > (131072u - 60000u) * 512u || mmce_seek(0, 0) != 0) {
+    if (length < 52 || (uint32_t)length > (29u * 1024u * 1024u) || mmce_seek(0, 0) != 0) {
         mmce_close();
         return -2;
     }
@@ -172,7 +172,7 @@ static int mmce_open(void) {
 
 static int mmce_read_page(uint32_t page, uint8_t *buffer) {
     uint32_t pos = page * 512u;
-    if (page >= (131072u - 60000u) || pos >= mmce_length)
+    if (page >= (29u * 1024u * 1024u) / 512u || pos >= mmce_length)
         return -1;
     if (!mmce_cache_size || pos < mmce_cache_base || pos >= mmce_cache_base + mmce_cache_size) {
         uint32_t base = pos & ~(MMCE_CHUNK - 1u);

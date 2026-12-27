@@ -39,19 +39,23 @@ flowchart TD
 
 ---
 
-## 3. Virtual Memory Card Page Map (64 MB)
+## 3. Virtual Memory Card Page Map (8 MB)
+
+Generated synthetically by `ps2_boot/gen_builtin_data.py` — no donor `base_card_pages.bin` and no `0x80000000` shadow pages.
 
 | Pages | Purpose |
 | --- | --- |
-| `0..254` | Minimal memory card filesystem (superblock, FAT, directory) |
-| `201` | ECC correction trigger (`spare[9..11] = 0x70, 0x84, 0xFB`) |
-| `254` | `MCMAN` cache descriptor redirect table pointing to `0x00008FE0` (`sysclib`) |
-| `57926..57927` | `stage1.bin` (1,024 bytes) |
-| `59490..` | `boot.irx` (IOP module loading `BOOT.ELF`) |
-| `59540..59541` | Backup of original 1,024 bytes of `sysclib` (`IOP 0x8FE0..0x93DF`) |
-| `59550..59553` | `stage2_trampoline.bin` (up to 2,048 bytes) |
-| `59999` | `OPENGATE_HANDOVER_PAGE` — signals RP2040 to return to the normal card |
-| `60000+` | `BOOT.ELF` payload (up to `OPENGATE_MAX_ELF_SIZE = 29 MB`) |
+| `0` | Standard 8 MB Sony PS2 superblock (`8,192` clusters, `16,384` pages) |
+| `16..17` | Indirect FAT cluster (`ifc_cl = 8`) |
+| `18..59` | Minimal FAT chain for synthetic 22-cluster root directory |
+| `53` | ECC correction trigger (syndrome `0x70, 0xBA, 0xC5`, bytes generated in `opengate_ecc_layout.h`) |
+| `58` | Fake `MCMAN` cache descriptor table redirecting to `0x00008FE0` (`sysclib`) |
+| `84..85` | `stage1.bin` (1,024 bytes) |
+| `10400..` | `boot.irx` (IOP module loading `BOOT.ELF`) |
+| `10440..10441` | Backup of original 1,024 bytes of `sysclib` (`IOP 0x8FE0..0x93DF`) |
+| `10450..10453` | `stage2_trampoline.bin` (up to 2,048 bytes) |
+| `10499` | `OPENGATE_HANDOVER_PAGE` — signals RP2040 to return to the normal card |
+| `10500+` | `BOOT.ELF` payload (`10500..16351` ≈ 2.92 MB on physical 8 MB card; up to 29 MB via MMCE on `sd2psx`) |
 
 ---
 
@@ -138,31 +142,31 @@ Upstream `PCSX2-magicgate-arm64.app` originally hardcoded `readAndDecryptKeyStor
 
 ---
 
-## 8. Installing on a Regular PS2 Memory Card (Non-sd2psx)
+## 8. Installing on a Regular 8 MB PS2 Memory Card (Non-sd2psx)
 
-> **Card size requirement:** OpenGate's current page layout uses pages `57926..60000+`, so it requires a **64 MB** PS2 memory card (`131,072` pages). Standard **8 MB** official Sony cards (`16,384` pages) cannot hold this layout without a separate 8 MB relocation port.
+> **Card size requirement:** OpenGate now uses a synthetic **8 MB** layout (`16,384` pages), so it fits directly on standard **official 8 MB Sony PS2 memory cards**.
 
-### Step 1 — Download or build the 64 MB image
-- Download `opengate-64mb-card.zip` from **GitHub Actions** artifacts / **Releases** (contains `opengate-64mb-base.bin` + `make_pcsx2_mcd.py`), **or**
-- Build directly with your `BOOT.ELF`:
+### Step 1 — Download or build the 8 MB image
+- Download `opengate-8mb-card.zip` from **GitHub Actions** artifacts / **Releases** (contains `opengate-8mb-base.bin` + `make_pcsx2_mcd.py`), **or**
+- Build directly with your `BOOT.ELF` (max ~2.92 MB on a physical 8 MB card):
 
 ```sh
-python3 ps2_boot/make_pcsx2_mcd.py path/to/BOOT.ELF opengate-64mb.bin
+python3 ps2_boot/make_pcsx2_mcd.py path/to/BOOT.ELF opengate-8mb.bin
 ```
 
 To generate a base image without an embedded ELF:
 
 ```sh
-python3 ps2_boot/make_pcsx2_mcd.py opengate-64mb-base.bin
+python3 ps2_boot/make_pcsx2_mcd.py opengate-8mb-base.bin
 ```
 
 ### Step 2 — Flash with Memory Card Annihilator (MCA)
-1. Copy `opengate-64mb.bin` to a USB drive (`mass:/`).
+1. Copy `opengate-8mb.bin` to a USB drive (`mass:/`).
 2. Launch **Memory Card Annihilator (MCA)** on a PS2 with existing homebrew access (e.g. `wLaunchELF`, `FreeDVDBoot`, `FreeMcBoot`).
-3. Select the target **64 MB** memory card slot → **Restore MC image** → choose `opengate-64mb.bin`.
-4. **Important:** You must use raw image restore (528 bytes/page) so MCA writes the custom ECC bytes (`0x70, 0x84, 0xFB`) on page `201`. Copying files via the PS2 Browser or `wLaunchELF` will **not** work.
+3. Select the target **8 MB** memory card slot → **Restore MC image** → choose `opengate-8mb.bin`.
+4. **Important:** You must use raw image restore (528 bytes/page) so MCA writes the custom ECC bytes on page `53`. Copying files via the PS2 Browser or `wLaunchELF` will **not** work.
 
 ### Runtime behavior without `sd2psx`
-- `boot.irx` automatically skips MMCE and reads `BOOT.ELF` from raw pages `60000+`.
-- Reading `OPENGATE_HANDOVER_PAGE` (`59999`) is a harmless no-op on a physical card.
-- Because a regular card cannot switch cards automatically after boot, keep game saves on **Slot 2** (or another card) so you do not overwrite raw pages `57926..60000+`.
+- `boot.irx` automatically skips MMCE and reads `BOOT.ELF` from raw pages `10500+`.
+- Reading `OPENGATE_HANDOVER_PAGE` (`10499`) is a harmless no-op on a physical card.
+- Because a regular card cannot switch cards automatically after boot, keep game saves on **Slot 2** (or another card) so you do not overwrite raw pages `84..10500+`.

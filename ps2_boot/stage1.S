@@ -139,7 +139,7 @@ found_sysmem:
     move $a2,$zero
     blez $v0,relocated_halt
     move $s0,$v0
-    li $s7,59550
+    li $s7,10450
     move $fp,$s0
 load_tramp:
     move $a0,$zero
@@ -151,7 +151,7 @@ load_tramp:
     nop
     addiu $s7,$s7,1
     addiu $fp,$fp,512
-    li $t0,59554
+    li $t0,10454
     bne $s7,$t0,load_tramp
     nop
     lui $t0,0xa000

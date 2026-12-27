@@ -738,7 +738,7 @@ void ps2_cardman_open(void) {
         __atomic_store_n(&opengate_active, true, __ATOMIC_RELEASE);
         opengate_finished = false;
         cardman_fd = -1;
-        card_size = PS2_CARD_SIZE_64M;
+        card_size = PS2_CARD_SIZE_8M;
         sector_count = card_size / BLOCK_SIZE;
         opengate_builtin_mount();
         ps2_mc_data_interface_set_sdmode(true);
