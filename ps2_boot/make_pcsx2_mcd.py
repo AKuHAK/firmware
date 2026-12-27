@@ -74,18 +74,23 @@ def load_irx(inc_path: pathlib.Path) -> bytes:
 
 
 def main():
-    if len(sys.argv) != 3:
-        sys.exit(f"usage: {sys.argv[0]} <BOOT.ELF> <out.ps2>")
-    elf = pathlib.Path(sys.argv[1]).read_bytes()
-    out_path = pathlib.Path(sys.argv[2])
+    if len(sys.argv) == 2:
+        elf = None
+        out_path = pathlib.Path(sys.argv[1])
+    elif len(sys.argv) == 3:
+        elf = pathlib.Path(sys.argv[1]).read_bytes()
+        out_path = pathlib.Path(sys.argv[2])
+    else:
+        sys.exit(f"usage: {sys.argv[0]} [<BOOT.ELF>] <out.bin>")
 
     pages = load_pages(DATA_INC)
     irx = load_irx(IRX_INC)
 
     for i in range(0, len(irx), 512):
         pages[59490 + i // 512] = irx[i:i + 512].ljust(512, b"\x00")
-    for i in range(0, len(elf), 512):
-        pages[60000 + i // 512] = elf[i:i + 512].ljust(512, b"\x00")
+    if elf is not None:
+        for i in range(0, len(elf), 512):
+            pages[60000 + i // 512] = elf[i:i + 512].ljust(512, b"\x00")
 
     erased_page = b"\xff" * 528
     with out_path.open("wb") as f:
@@ -101,7 +106,8 @@ def main():
                     spare[11] = 0xFB
                 f.write(data)
                 f.write(spare)
-    print(f"wrote {out_path} ({131072 * 528} bytes), irx={len(irx)} B, elf={len(elf)} B")
+    elf_len = len(elf) if elf is not None else 0
+    print(f"wrote {out_path} ({131072 * 528} bytes), irx={len(irx)} B, elf={elf_len} B")
 
 
 if __name__ == "__main__":

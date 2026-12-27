@@ -107,9 +107,26 @@ jobs:
         path: build/${{ matrix.filename }}${{ matrix.ext }}
         if-no-files-found: error
 
+  build_opengate_card:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Build OpenGate 64 MB memory card image
+      run: |
+        mkdir -p build
+        python3 ps2_boot/make_pcsx2_mcd.py build/opengate-64mb-base.bin
+        cp ps2_boot/make_pcsx2_mcd.py build/
+        zip -j -9 build/opengate-64mb-card.zip build/opengate-64mb-base.bin build/make_pcsx2_mcd.py
+    - name: Upload OpenGate card artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: opengate-64mb-card
+        path: build/opengate-64mb-card.zip
+        if-no-files-found: error
+
   create_release:
     if: github.event_name != 'pull_request' && (startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main')
-    needs: [build, test_ps1, test_mca, test_extent_map]
+    needs: [build, build_opengate_card, test_ps1, test_mca, test_extent_map]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -133,7 +150,7 @@ jobs:
       run: |
         short=${GITHUB_SHA:0:7}
         gh release delete dev --cleanup-tag --yes || true
-        gh release create dev */*.uf2 --prerelease --latest=false \
+        gh release create dev */*.uf2 */opengate-64mb-card.zip --prerelease --latest=false \
           --target "$GITHUB_SHA" --title "Dev build ($short)" \
           --notes "Automatic build of ${GITHUB_REF_NAME} at ${GITHUB_SHA}. Replaced on every push."
 
@@ -146,3 +163,4 @@ jobs:
         title: "${{ env.SD2PSX_VERSION }}"
         files: |
           */*.uf2
+          */opengate-64mb-card.zip

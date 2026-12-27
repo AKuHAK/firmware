@@ -135,3 +135,34 @@ python3 ps2_boot/make_pcsx2_mcd.py path/to/BOOT.ELF "$HOME/Library/Application S
 
 ### DEX / Arcade KeyStore Note
 Upstream `PCSX2-magicgate-arm64.app` originally hardcoded `readAndDecryptKeyStore(1)` (CEX retail keys) in `CDVD.cpp:1270` and ignored `data == 0` in `MemoryCardProtocol::AuthKeySelect()`. The local fork now selects `KeyStore` by `BiosConsoleType` (`romver[5]`: `'D'` → `0` DEX, `'Z'` → `3` Arcade, else `1` CEX) and handles `data == 0` → `dex_key`.
+
+---
+
+## 8. Installing on a Regular PS2 Memory Card (Non-sd2psx)
+
+> **Card size requirement:** OpenGate's current page layout uses pages `57926..60000+`, so it requires a **64 MB** PS2 memory card (`131,072` pages). Standard **8 MB** official Sony cards (`16,384` pages) cannot hold this layout without a separate 8 MB relocation port.
+
+### Step 1 — Download or build the 64 MB image
+- Download `opengate-64mb-card.zip` from **GitHub Actions** artifacts / **Releases** (contains `opengate-64mb-base.bin` + `make_pcsx2_mcd.py`), **or**
+- Build directly with your `BOOT.ELF`:
+
+```sh
+python3 ps2_boot/make_pcsx2_mcd.py path/to/BOOT.ELF opengate-64mb.bin
+```
+
+To generate a base image without an embedded ELF:
+
+```sh
+python3 ps2_boot/make_pcsx2_mcd.py opengate-64mb-base.bin
+```
+
+### Step 2 — Flash with Memory Card Annihilator (MCA)
+1. Copy `opengate-64mb.bin` to a USB drive (`mass:/`).
+2. Launch **Memory Card Annihilator (MCA)** on a PS2 with existing homebrew access (e.g. `wLaunchELF`, `FreeDVDBoot`, `FreeMcBoot`).
+3. Select the target **64 MB** memory card slot → **Restore MC image** → choose `opengate-64mb.bin`.
+4. **Important:** You must use raw image restore (528 bytes/page) so MCA writes the custom ECC bytes (`0x70, 0x84, 0xFB`) on page `201`. Copying files via the PS2 Browser or `wLaunchELF` will **not** work.
+
+### Runtime behavior without `sd2psx`
+- `boot.irx` automatically skips MMCE and reads `BOOT.ELF` from raw pages `60000+`.
+- Reading `OPENGATE_HANDOVER_PAGE` (`59999`) is a harmless no-op on a physical card.
+- Because a regular card cannot switch cards automatically after boot, keep game saves on **Slot 2** (or another card) so you do not overwrite raw pages `57926..60000+`.
