@@ -1,8 +1,8 @@
 # OpenGate — Built-in PS2 Bootloader for sd2psx-firmware
 
-OpenGate is a built-in virtual 64 MB memory card inside RP2040 firmware (`sd2psXtd` / `ReNavi`) for early loading of a user `BOOT.ELF` on PlayStation 2 without installing `FreeMcBoot` on a card.
+OpenGate is a built-in virtual **8 MB** memory card (`16,384` pages) inside RP2040 firmware (`sd2psXtd` / `ReNavi`) for early loading of a user `BOOT.ELF` on PlayStation 2 without installing `FreeMcBoot` on a card.
 
-This branch (`opengate`) is synchronized with **ReNavi** (`sd2psx-firmware`) and reworked relative to `amxcs/OpenGate`: hardcoded `ROMVER` offset tables have been removed, all IOP/EE addresses are resolved dynamically by signature, noisy SD debug logs are disabled by default, and flash usage is sharply reduced.
+This branch (`opengate`) is synchronized with **ReNavi** (`sd2psx-firmware`) and reworked relative to `amxcs/OpenGate`: hardcoded `ROMVER` offset tables have been removed, all IOP/EE addresses are resolved dynamically by signature, donor `base_card_pages.bin` and `0x80000000` shadow pages have been removed in favor of a pure synthetic 8 MB generator, noisy SD debug logs are disabled by default, and flash usage is sharply reduced.
 
 ---
 
@@ -11,8 +11,9 @@ This branch (`opengate`) is synchronized with **ReNavi** (`sd2psx-firmware`) and
 | Area | `amxcs/OpenGate` | This Branch |
 | --- | --- | --- |
 | `ROMVER` dependence | Version-specific offset tables, profiles, and probes | **ROMVER-free**: dynamic signature lookup across BootROMs |
-| `opengate_builtin_data.inc` | 1,468 pages (~483 KB blob) | **97 pages (~22 KB blob)** — ~460 KB Flash saved |
-| `boot.irx` size | 16,821 bytes | **11,221 bytes** |
+| Card image size & source | 64 MB donor `base_card_pages.bin` | **Synthetic 8 MB** (`16,384` pages) from `gen_builtin_data.py` |
+| `opengate_builtin_data.inc` | 1,468 pages (~483 KB blob) | **95 pages (~25 KB blob)** — ~458 KB Flash saved, zero shadow pages |
+| `boot.irx` size | 16,821 bytes | **11,205 bytes** (22 pages) |
 | SD debug logging | `OGLOG.TXT` / `GATEB/OB2*.BIN` enabled | Off by default (`OPENGATE_DEBUG_LOGS=OFF` → `OPENGATE_QUIET=1`) |
 | Cross-core flags | Plain booleans | `__atomic_load_n` / `__atomic_store_n` for `opengate_active` and `opengate_pending` |
 | Upstream base | Older `sd2psXtd` 1.5.0 | Merged with `renavi/main` (`06af472`) |
@@ -23,17 +24,17 @@ This branch (`opengate`) is synchronized with **ReNavi** (`sd2psx-firmware`) and
 
 ```mermaid
 flowchart TD
-    A["PS2 BootROM (OSDSYS / XMCMAN / MCMAN)"] -->|"Reads virtual 64 MB card"| B["RP2040: opengate_builtin.c"]
-    B -->|"Pages 0..254 (201 = ECC trigger)"| C["stage1.S @ 0x00008FE0 (sysclib)"]
-    C -->|"Finds sysmem (0x41c00000 + 'sysmem') -> AllocSysMemory"| D["stage2_trampoline.S (pages 59550..59553)"]
-    D -->|"Restores 0x8FE0 from pages 59540..59541"| D
+    A["PS2 BootROM (OSDSYS / XMCMAN / MCMAN)"] -->|"Reads virtual 8 MB card"| B["RP2040: opengate_builtin.c"]
+    B -->|"Pages 0..85 (53 = ECC trigger, 58 = fake descriptors, 84..85 = stage1)"| C["stage1.S @ 0x00008FE0 (sysclib)"]
+    C -->|"Finds sysmem (0x41c00000 + 'sysmem') -> AllocSysMemory"| D["stage2_trampoline.S (pages 10450..10453)"]
+    D -->|"Restores 0x8FE0 from pages 10440..10441"| D
     D -->|"Finds mcman_initcache (0x2409ffff, 0x24080023) -> DESCRIPTORS/BUFFERS"| D
     D -->|"Walks LOADCORE GetLibraryEntryTable()"| D
     D -->|"Scans ROMDIR -> KERNEL -> SyscallTable"| E["ee_handoff.S @ 0x01EF0000 / 0x81EF0020"]
-    D -->|"Loads boot.irx (pages 59490..)"| F["boot.irx (IOP)"]
+    D -->|"Loads boot.irx (pages 10400..)"| F["boot.irx (IOP)"]
     E -->|"Hooks first user-space syscall (passes ISR EPC >= 0x80000000)"| G["mini_loader @ 0x00084000"]
-    F -->|"MMCE (XSIO2MAN >= 0x102) or raw fallback (pages 60000+)"| H["Loads BOOT.ELF"]
-    F -->|"Reads page 59999 (OPENGATE_HANDOVER_PAGE)"| I["RP2040 switches back to normal card"]
+    F -->|"MMCE (XSIO2MAN >= 0x102) or raw fallback (pages 10500+)"| H["Loads BOOT.ELF"]
+    F -->|"Reads page 10499 (OPENGATE_HANDOVER_PAGE)"| I["RP2040 switches back to normal card"]
     G --> H
 ```
 
@@ -51,9 +52,9 @@ Generated synthetically by `ps2_boot/gen_builtin_data.py` — no donor `base_car
 | `53` | ECC correction trigger (syndrome `0x70, 0xBA, 0xC5`, bytes generated in `opengate_ecc_layout.h`) |
 | `58` | Fake `MCMAN` cache descriptor table redirecting to `0x00008FE0` (`sysclib`) |
 | `84..85` | `stage1.bin` (1,024 bytes) |
-| `10400..` | `boot.irx` (IOP module loading `BOOT.ELF`) |
+| `10400..` | `boot.irx` (11,205 bytes, 22 pages) |
 | `10440..10441` | Backup of original 1,024 bytes of `sysclib` (`IOP 0x8FE0..0x93DF`) |
-| `10450..10453` | `stage2_trampoline.bin` (up to 2,048 bytes) |
+| `10450..10453` | `stage2_trampoline.bin` (1,856 bytes) |
 | `10499` | `OPENGATE_HANDOVER_PAGE` — signals RP2040 to return to the normal card |
 | `10500+` | `BOOT.ELF` payload (`10500..16351` ≈ 2.92 MB on physical 8 MB card; up to 29 MB via MMCE on `sd2psx`) |
 
@@ -68,7 +69,7 @@ Generated synthetically by `ps2_boot/gen_builtin_data.py` — no donor `base_car
 - Dynamically locates the `sysmem` export table (`0x41c00000` + `"sysmem\0\0"`) and calls `AllocSysMemory` (ordinal 4).
 
 ### 4.2. `ps2_boot/stage2_trampoline.S`
-- Reads `boot.irx` from pages `59490..` and the `0x8FE0` backup from pages `59540..59541`.
+- Reads `boot.irx` from pages `10400..` and the `0x8FE0` backup from pages `10440..10441`.
 - Restores the original 1,024 bytes of `sysclib` at `0x8FE0`.
 - Scans for `mcman_initcache` (`0x2409ffff, 0x24080023`) and decodes `DESCRIPTORS` and `BUFFERS` (36 cache entries).
 - Walks `LOADCORE` `GetLibraryEntryTable()` to locate active `intrman`, `sifman`, `sifcmd`, and `modload`.
@@ -82,12 +83,13 @@ Generated synthetically by `ps2_boot/gen_builtin_data.py` — no donor `base_car
 - Includes a pure-assembly `mini_loader` at `0x00084000` (no external `sdk_loader.bin` blob).
 
 ### 4.4. `ps2_boot/boot_irx/src/main.c`
-- Loads `BOOT.ELF` over MMCE (`XSIO2MAN >= 0x102`), falling back to raw reads from pages `60000+` when `XSIO2MAN` is missing or older.
-- Reads `OPENGATE_HANDOVER_PAGE` (`59999`) once complete so RP2040 switches back to the regular virtual card.
+- Loads `BOOT.ELF` over MMCE (`XSIO2MAN >= 0x102`), falling back to raw reads from pages `10500+` when `XSIO2MAN` is missing or older.
+- Reads `OPENGATE_HANDOVER_PAGE` (`10499`) once complete so RP2040 switches back to the regular virtual card.
 
 ### 4.5. RP2040 Firmware (`src/ps2/`)
-- `opengate_builtin.{c,h}`: streams virtual card pages, `boot.irx`, and `BOOT.ELF` without buffering 64 MB in RAM.
-- `ps2_cardman.c`: atomic `opengate_active` and `opengate_pending` flags.
+- `opengate_builtin.{c,h}`: streams the synthetic 8 MB virtual card pages, `boot.irx`, and `BOOT.ELF` without buffering 8 MB in RAM.
+- `ps2_cardman.c`: atomic `opengate_active` and `opengate_pending` flags; mounts `PS2_CARD_SIZE_8M`.
+- `card_emu/ps2_mc_commands.c`: dynamically injects page `53` ECC bytes from `opengate_ecc_layout.h`.
 - `card_emu/ps2_mc_data_interface.c`: spin wait increased from `500000U` to `5000000U`.
 - CMake options:
   - `OPENGATE_BIOS220_AUTH_RESET=ON` — two-phase reset detection.
@@ -95,7 +97,20 @@ Generated synthetically by `ps2_boot/gen_builtin_data.py` — no donor `base_car
 
 ---
 
-## 5. BootROM Compatibility Audit (102 Dumps)
+## 5. MMCE (`sd2psx`) vs Regular 8 MB Memory Card
+
+| Behavior | `sd2psx` (MMCE) | Regular 8 MB Memory Card |
+| --- | --- | --- |
+| `BOOT.ELF` transport | **MMCE** (`XSIO2MAN >= 0x102`, large chunk reads from `sd:/BOOT/BOOT.ELF`); falls back to raw `10500+` on BootROMs without `XSIO2MAN` | Always **raw `MCMAN` page reads** from pages `10500+` |
+| Max `BOOT.ELF` size | Up to **29 MB** (via MMCE) | Up to **~2.92 MB** (`10500..16351`) |
+| Handover (`page 10499`) | RP2040 switches Slot 1 back to your normal virtual card automatically after loading `BOOT.ELF` | No-op; card stays mounted as the boot card |
+| Saves & PS2 Browser | Full normal card in Slot 1 after boot; OpenGate re-arms on every cold boot / reset | Keep saves on **Slot 2** (or unplug after boot); browsing Slot 1 triggers page `53` ECC again |
+| ECC trigger (`page 53`) | Injected dynamically by RP2040 firmware (`ps2_mc_commands.c`) | Stored statically in flash; must be written using MCA raw 528-byte/page restore |
+| Updating `BOOT.ELF` | Replace `BOOT/BOOT.ELF` on the microSD card | Rebuild the 8 MB image with `make_pcsx2_mcd.py` and re-flash via MCA |
+
+---
+
+## 6. BootROM Compatibility Audit (102 Dumps)
 
 Static audit across all 102 `.bin` files in `BOOTromcollection-20261227T193929Z-1-001` (`0100`–`0250`, CEX `C`: 66, DEX `D`: 25, Arcade `Z`: 7, PSX DESR `0180`/`0210`):
 
@@ -103,14 +118,14 @@ Static audit across all 102 `.bin` files in `BOOTromcollection-20261227T193929Z-
 - **`mcman_initcache` (`0x2409ffff, 0x24080023`) decode**: **0 failures** (all 102/102 dumps use `lui`/`addiu` for `DESCRIPTORS` and `BUFFERS`).
 - **`ROM0:KERNEL` `SyscallTable` lookup at `0x2EC`**: **0 failures** across all 102/102 dumps.
 - **No `XMCMAN` (17 dumps)**: early `0100`/`0101`, PSX DESR (`0180`, `0210`), PS3 (`0220JD20121227`), and Arcade `0100TZ`. All 17 include `MCMAN` + `OSDSYS`, which `stage2_trampoline.S` supports.
-- **No `XSIO2MAN` (10 dumps)**: early `0100`/`0101`, PSX DESR (`0180`, `0210`), and PS3 (`0220JD20121227`). `boot.irx` automatically falls back to raw page reads (`60000+`).
+- **No `XSIO2MAN` (10 dumps)**: early `0100`/`0101`, PSX DESR (`0180`, `0210`), and PS3 (`0220JD20121227`). `boot.irx` automatically falls back to raw page reads (`10500+`).
 
 ---
 
-## 6. Building
+## 7. Building
 
 ### Generate OpenGate Data (`ps2_boot/`)
-Build `stage1.bin`, `stage2_trampoline.bin`, and `boot.irx` with `ghcr.io/ps2homebrew/ps2homebrew:v1.0` (`ee-as` / `iop-gcc` / `iop-as`), then pack the minimal table with host `python3`:
+Build `stage1.bin`, `stage2_trampoline.bin`, and `boot.irx` with `ghcr.io/ps2homebrew/ps2homebrew:v1.0` (`ee-as` / `iop-gcc` / `iop-as`), then pack the synthetic 8 MB table with host `python3`:
 
 ```sh
 python3 ps2_boot/gen_builtin_data.py src/ps2/opengate_builtin_data.inc
@@ -129,9 +144,9 @@ sh tests/ps1/run_tests.sh && sh tests/mca/run_tests.sh && sh tests/extent_map/ru
 
 ---
 
-## 7. Testing in PCSX2
+## 8. Testing in PCSX2
 
-No physical memory card or `sd2psx` hardware is required. Generate a 64 MB raw `.ps2` image (528 bytes/page: 512 data + 16 ECC/spare):
+No physical memory card or `sd2psx` hardware is required. Generate an **8 MB** raw `.ps2` image (`8,650,752` bytes, 528 bytes/page: 512 data + 16 ECC/spare):
 
 ```sh
 python3 ps2_boot/make_pcsx2_mcd.py path/to/BOOT.ELF "$HOME/Library/Application Support/PCSX2/memcards/opengate_test.ps2"
@@ -142,9 +157,9 @@ Upstream `PCSX2-magicgate-arm64.app` originally hardcoded `readAndDecryptKeyStor
 
 ---
 
-## 8. Installing on a Regular 8 MB PS2 Memory Card (Non-sd2psx)
+## 9. Installing on a Regular 8 MB PS2 Memory Card (Non-sd2psx)
 
-> **Card size requirement:** OpenGate now uses a synthetic **8 MB** layout (`16,384` pages), so it fits directly on standard **official 8 MB Sony PS2 memory cards**.
+> **Card size requirement:** OpenGate uses a synthetic **8 MB** layout (`16,384` pages), so it fits directly on standard **official 8 MB Sony PS2 memory cards**.
 
 ### Step 1 — Download or build the 8 MB image
 - Download `opengate-8mb-card.zip` from **GitHub Actions** artifacts / **Releases** (contains `opengate-8mb-base.bin` + `make_pcsx2_mcd.py`), **or**
@@ -166,7 +181,5 @@ python3 ps2_boot/make_pcsx2_mcd.py opengate-8mb-base.bin
 3. Select the target **8 MB** memory card slot → **Restore MC image** → choose `opengate-8mb.bin`.
 4. **Important:** You must use raw image restore (528 bytes/page) so MCA writes the custom ECC bytes on page `53`. Copying files via the PS2 Browser or `wLaunchELF` will **not** work.
 
-### Runtime behavior without `sd2psx`
-- `boot.irx` automatically skips MMCE and reads `BOOT.ELF` from raw pages `10500+`.
-- Reading `OPENGATE_HANDOVER_PAGE` (`10499`) is a harmless no-op on a physical card.
-- Because a regular card cannot switch cards automatically after boot, keep game saves on **Slot 2** (or another card) so you do not overwrite raw pages `84..10500+`.
+### Recovery
+The card is not damaged physically. To return it to normal use at any time, format it with **Memory Card Annihilator (MCA)**.
