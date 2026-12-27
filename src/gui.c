@@ -28,6 +28,7 @@
 #include "ps1/ps1_cardman.h"
 #include "ps1/ps1_mc_data_interface.h"
 #include "ps2/ps2_cardman.h"
+#include "ps2/opengate_builtin.h"
 #include "splash.h"
 #include "settings.h"
 #include "gui_menu.h"
@@ -568,6 +569,10 @@ void gui_request_refresh(void) {
 
 void gui_do_ps1_card_switch(void) {
     log(LOG_INFO, "switching the card now!\n");
+    /* OpenGate: the header caches compare against the values from the last time
+     * this mode was shown; force a redraw on every mode entry, otherwise
+     * re-entering PS1 with the same card keeps showing the PS2 card name. */
+    refresh_gui = true;
 
     if (ui_state != UI_STATE_SPLASH) {
         ui_state = UI_STATE_MAIN;
@@ -578,6 +583,7 @@ void gui_do_ps1_card_switch(void) {
 
 void gui_do_ps2_card_switch(void) {
     current_progress = 0;
+    refresh_gui = true; /* OpenGate: see gui_do_ps1_card_switch() */
 
     update_bar();
 
@@ -748,6 +754,44 @@ void gui_task(void) {
 
 
             update_activity();
+            opengate_diag_t diag = opengate_builtin_diag();
+#ifdef OPENGATE_QUIET
+            diag = OPENGATE_DIAG_IDLE; /* fast build: no OLED status/trace */
+#endif
+            if (diag != OPENGATE_DIAG_IDLE) {
+                const char *status = diag == OPENGATE_DIAG_FILES_READY ? "OG FILES READY" :
+                                     diag == OPENGATE_DIAG_IRX_MISSING ? "OG IRX MISSING" :
+                                     diag == OPENGATE_DIAG_ELF_MISSING ? "OG ELF MISSING" :
+                                     diag == OPENGATE_DIAG_IRX_READ ? "OG IRX READ" :
+                                     diag == OPENGATE_DIAG_IRX_END ? "OG IRX END" :
+                                     diag == OPENGATE_DIAG_RESTORE_READ ? "OG RESTORE READ" :
+                                     diag == OPENGATE_DIAG_RESTORE_END ? "OG RESTORE END" :
+                                     diag == OPENGATE_DIAG_DMA_START ? "OG DMA START" :
+                                     diag == OPENGATE_DIAG_DMA_END ? "OG DMA END" :
+                                     diag == OPENGATE_DIAG_TRAMP_START ? "OG TRAMP START" :
+                                     diag == OPENGATE_DIAG_LINK_OK ? "OG LINK OK" :
+                                     diag == OPENGATE_DIAG_LINK_FAIL ? "OG LINK FAIL" :
+                                     diag == OPENGATE_DIAG_CREATE_OK ? "OG CREATE OK" :
+                                     diag == OPENGATE_DIAG_CREATE_FAIL ? "OG CREATE FAIL" :
+                                     diag == OPENGATE_DIAG_START_OK ? "OG START OK" :
+                                     diag == OPENGATE_DIAG_START_FAIL ? "OG START FAIL" :
+                                     diag == OPENGATE_DIAG_START_CONTEXT ? "OG ST CONTEXT" :
+                                     diag == OPENGATE_DIAG_START_BAD_ID ? "OG ST BAD ID" :
+                                     diag == OPENGATE_DIAG_START_UNKNOWN_ID ? "OG ST UNKNOWN" :
+                                     diag == OPENGATE_DIAG_START_ACTIVE ? "OG ST ACTIVE" :
+                                     diag == OPENGATE_DIAG_START_OTHER ? "OG ST OTHER" :
+                                     diag == OPENGATE_DIAG_ELF_READ ? "OG ELF READ" :
+                                     diag == OPENGATE_DIAG_ELF_END ? "OG ELF END" :
+                                     diag == OPENGATE_DIAG_CARD_RETURN ? "OG CARD RETURN" : "OG SD ERROR";
+                /* Prefer the ordered trace over the single last status. */
+                char tracebuf[34];
+                if (opengate_builtin_trace_str(tracebuf, sizeof(tracebuf)) > 0)
+                    status = tracebuf;
+                /* Redraw only on a status change: OLED flushes can delay card I/O. */
+                if (strcmp(lv_label_get_text(main_header), status) != 0)
+                    lv_label_set_text(main_header, status);
+                oled_update_last_action_time();
+            }
         } else {
 
         }

@@ -29,6 +29,7 @@ void ps1_dirty_mark(uint32_t page) { assert(page < 1024); ++dirty_marks; }
 #define card_page (cache + 2 * PS1_PAGE_SIZE)
 
 uint64_t time_us_64(void) { return 0; }
+uint32_t time_us_32(void) { return 0; }
 uint64_t RAM_time_us_64(void) { return 0; }
 void sleep_ms(uint32_t ms) { (void)ms; }
 void tud_task_ext(uint32_t timeout_ms, bool in_isr) { (void)timeout_ms; (void)in_isr; }

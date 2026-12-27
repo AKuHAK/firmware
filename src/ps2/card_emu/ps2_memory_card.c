@@ -1,3 +1,5 @@
+#include "reset_bin_trace.h"
+#include "opengate_reset220.h"
 #include "history_tracker/ps2_history_tracker.h"
 #include "ps2_cardman.h"
 #include "debug.h"
@@ -33,6 +35,41 @@ uint8_t term = 0xFF;
 static int memcard_running;
 volatile bool ps2_card_active;
 
+/* OpenGate real-reset detection. Transactions are grouped into clusters separated
+ * by >= 100 ms (start to start). A console boot probes the bus with a burst of
+ * ~22 transactions starting with 0x21; a real reset has >= 1.4 s of silence
+ * before that burst, the console's own IOP reboots ~1.0 s or less. The re-arm
+ * is requested the moment the burst reaches OPENGATE_BOOT_BURST_MIN (~1.1 s
+ * before the console's 0xF3 auth reset), so the card switch is finished before
+ * MagicGate auth begins. */
+static uint32_t gb_last_start, gb_cl_pregap, gb_cl_n21;
+#ifdef OPENGATE_BIOS220_AUTH_RESET
+static opengate_reset220_t gb_reset220;
+#endif
+static inline void __time_critical_func(opengate_reset_track)(uint8_t cmd) {
+    uint32_t now = time_us_32();
+    uint32_t gap = gb_last_start ? now - gb_last_start : 0u;
+    bool first = !gb_last_start;
+    reset_bin_wire(cmd,now,gap);
+#ifdef OPENGATE_BIOS220_AUTH_RESET
+    opengate_reset220_wire(&gb_reset220,cmd,now,gap);
+#endif
+    gb_last_start = now;
+    if (first || gap >= 100000u) {
+        gb_cl_pregap = gap;
+        gb_cl_n21 = 0;
+    }
+    if (cmd == 0x21) {
+        uint32_t count=++gb_cl_n21;
+        reset_bin_record(24,count);
+        if(count==OPENGATE_BOOT_BURST_MIN) {
+            bool real=gb_cl_pregap>=OPENGATE_RESET_PREGAP_US;
+            reset_bin_record(29,(real?0x80000000u:0u)|(gb_cl_pregap&0x3fffffffu));
+            if(real)ps2_cardman_opengate_notify_reset();
+        }
+    }
+}
+
 volatile int ps2_mc_exit_request;
 static volatile int mc_exit_response, mc_enter_request, mc_enter_response;
 
@@ -40,6 +77,34 @@ static int memcard_variant;
 static bool backend_mode;
 
 ps2_memory_card_backend_t* ps2_card_backend = NULL;
+
+#ifdef OPENGATE_BIOS220_AUTH_RESET
+static void __attribute__((noinline)) __time_critical_func(opengate_auth_reset_track)(uint8_t cmd) {
+    unsigned decision=opengate_reset220_command(&gb_reset220,cmd,time_us_32());
+    if(decision==OG220_PROBE)reset_bin_record(48,gb_reset220.probe_gap);
+    else if(decision==OG220_REPEAT)reset_bin_record(52,time_us_32()-gb_reset220.probe_us);
+    else if(decision==OG220_REJECT)reset_bin_record(49,cmd);
+    else if(decision==OG220_MATCH){
+        reset_bin_record(49,0x80000000u|cmd);
+        ps2_cardman_opengate_notify_auth_reset();
+    }
+}
+
+static bool __time_critical_func(opengate_auth_media_ready)(void) {
+    if(!ps2_cardman_opengate_auth_pending())return true;
+    uint32_t start=time_us_32();
+    reset_bin_record(51,1);
+    while(ps2_cardman_opengate_auth_pending()){
+        /* Abort only this media transaction if its host has gone away.
+         * Auth commands never enter this wait. Mounting remains Core0's job. */
+        if(ps2_card_backend->transactionAborted() || ps2_mc_exit_request ||
+           time_us_32()-start>=10000u){
+            reset_bin_record(51,3);return false;
+        }
+    }
+    reset_bin_record(51,2);return true;
+}
+#endif
 
 const uint8_t EccTable[] = {
     0x00, 0x87, 0x96, 0x11, 0xa5, 0x22, 0x33, 0xb4, 0xb4, 0x33, 0x22, 0xa5, 0x11, 0x96, 0x87, 0x00, 0xc3, 0x44, 0x55, 0xd2, 0x66, 0xe1, 0xf0, 0x77, 0x77, 0xf0,
@@ -116,6 +181,7 @@ static void __time_critical_func(mc_main_loop)(void) {
             continue;
 
 
+        opengate_reset_track(cmd);
         if (cmd == PS2_SIO2_CMD_IDENTIFIER) {
             if (ps2_card_backend->probe()) {
                 continue;
@@ -138,6 +204,12 @@ static void __time_critical_func(mc_main_loop)(void) {
             if (ps2_card_backend->receive(&cmd) == PS2_RECEIVE_RESET)
                 continue;
 
+            reset_bin_subcommand(cmd);
+#ifdef OPENGATE_BIOS220_AUTH_RESET
+            opengate_auth_reset_track(cmd);
+            if(!opengate_reset220_auth_command(cmd) && !opengate_auth_media_ready())
+                continue;
+#endif
             log(LOG_TRACE, "%s: 0x81 %.02x\n", __func__, cmd);
             switch (cmd) {
                 case PS2_SIO2_CMD_0x11: ps2_mc_cmd_0x11(); break;
@@ -176,11 +248,15 @@ static void __time_critical_func(mc_main_loop)(void) {
                 default: DPRINTF("Unknown Subcommand: %02x\n", cmd); break;
             }
         } else if (cmd == PS2_MMCEMAN_CMD_IDENTIFIER) {
+#ifdef OPENGATE_BIOS220_AUTH_RESET
+            if(!opengate_auth_media_ready())continue;
+#endif
             /* resp to 0x8B */
             ps2_card_backend->respond(0xAA);
 
             /* sub cmd */
             receiveOrNextCmd(&cmd);
+            reset_bin_record(5,cmd);
 
             switch (cmd)
             {

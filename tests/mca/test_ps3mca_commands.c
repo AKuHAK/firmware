@@ -5,6 +5,7 @@
 #include "ps2/ps2_card_backend_mca.h"
 #include "ps2/card_emu/ps2_mc_commands.h"
 #include "ps2/card_emu/ps2_mc_data_interface.h"
+#include "ps2/opengate_builtin.h"
 #include <assert.h>
 #include <stdint.h>
 #include <string.h>
@@ -38,6 +39,13 @@ int settings_get_ps2_variant(void) { return 0; }
 bool ps2_cardman_is_accessible(void) { return true; }
 bool ps2_cardman_is_idle(void) { return true; }
 uint32_t ps2_cardman_get_card_size(void) { return 8u * 1024 * 1024; }
+bool ps2_cardman_builtin_active(void) { return false; }
+bool opengate_builtin_has_irx(void) { return false; }
+uint32_t opengate_builtin_irx_pages(void) { return 0; }
+bool opengate_builtin_is_trace_page(uint32_t p) { (void)p; return false; }
+void opengate_builtin_note_request(uint32_t p) { (void)p; }
+void opengate_builtin_note_delivered(uint32_t p) { (void)p; }
+void opengate_log_request(uint32_t p, bool builtin) { (void)p; (void)builtin; }
 bool ps2_mc_auth_isValid(void) { return true; }
 bool ps2_mc_data_interface_delay_required(void) { return false; }
 bool ps2_mc_data_interface_data_available(void) { return true; }

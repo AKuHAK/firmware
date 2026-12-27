@@ -1,5 +1,7 @@
 
+option(OPENGATE_BIOS220_AUTH_RESET "Enable candidate BIOS220 auth-preserving rearm" OFF)
 add_library(ps2_card STATIC
+                ${CMAKE_CURRENT_SOURCE_DIR}/opengate_builtin.c
                 ${CMAKE_CURRENT_SOURCE_DIR}/mmceman/ps2_mmceman.c
                 ${CMAKE_CURRENT_SOURCE_DIR}/mmceman/ps2_mmceman_commands.c
                 ${CMAKE_CURRENT_SOURCE_DIR}/mmceman/ps2_mmceman_debug.c
@@ -16,6 +18,10 @@ add_library(ps2_card STATIC
 
                 ${CMAKE_CURRENT_SOURCE_DIR}/ps2_cardman.c
             )
+
+if(OPENGATE_BIOS220_AUTH_RESET)
+    target_compile_definitions(ps2_card PRIVATE OPENGATE_BIOS220_AUTH_RESET=1)
+endif()
 
 target_include_directories(ps2_card
                             PUBLIC

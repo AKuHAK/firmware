@@ -14,6 +14,7 @@ static int mode, usb_mode;
 static bool mca_enabled;
 
 uint64_t time_us_64(void) { return 0; }
+uint32_t time_us_32(void) { return 0; }
 void multicore_lockout_victim_init(void) {}
 int settings_get_mode(bool temporary) { (void)temporary; return mode; }
 void settings_set_mode(int new_mode) { mode = new_mode; }

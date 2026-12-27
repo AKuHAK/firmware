@@ -1,3 +1,5 @@
+#include "reset_bin_trace.h"
+#include "ps2/opengate_builtin.h"
 #include "card_emu/ps2_mc_auth.h"
 #include "keystore.h"
 #if WITH_LED
@@ -96,6 +98,13 @@ bool ps2_task(void) {
     bool backend_running = ps2_card_backend_task();
     ps2_mmceman_task();
     ps2_cardman_task();
+    /* Service core 1's pending page requests before the GUI: a status redraw
+     * flushes the OLED, and core 1 waits for these in unbounded spins. */
+    if (ps2_cardman_is_idle())
+        ps2_mc_data_interface_task();
+    if (ps2_cardman_is_idle())
+        opengate_log_task();
+    reset_bin_task();
 #if WITH_GUI
     gui_task();
     input_task();

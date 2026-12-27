@@ -1,3 +1,6 @@
+#include "reset_bin_trace.h"
+#include "opengate_builtin.h"
+#include "card_emu/ps2_mc_commands.h"
 #include "ps2_cardman.h"
 
 #include <stdbool.h>
@@ -7,6 +10,7 @@
 #include <string.h>
 
 #include "card_emu/ps2_mc_data_interface.h"
+#include "history_tracker/ps2_history_tracker.h"
 #include "mmceman/ps2_mmceman.h"
 #include "debug.h"
 #include "game_db/game_db.h"
@@ -57,6 +61,36 @@ uint8_t available_sectors[SECTOR_COUNT_8MB / 8];  // bitmap
 #endif
 static uint8_t flushbuf[BLOCK_SIZE];
 int cardman_fd = -1;
+
+/* Bus-quiet window after the last BOOT.ELF page before the card return. The
+ * diagnostic boot.irx emits hex trace pages ~165 ms apart after the ELF. */
+#ifdef OPENGATE_QUIET
+#define OPENGATE_RETURN_QUIET_US 50000u
+#else
+#define OPENGATE_RETURN_QUIET_US 50000u
+#endif
+/* OpenGate builtin card state (core 0). */
+static bool opengate_pending, opengate_active, opengate_finished, opengate_started;
+/* Set on core 1 (or the PS1 side) on a detected real console reset. */
+static volatile bool opengate_reset_req;
+/* Core1 publishes REQUESTED before it continues F3. Core0 mounts while
+ * auth-only handlers continue; media/MMCE handlers wait for the release. */
+static volatile uint32_t opengate_auth_req;
+void __time_critical_func(ps2_cardman_opengate_notify_auth_reset)(void) {
+    if(!__atomic_load_n(&opengate_auth_req,__ATOMIC_ACQUIRE))
+        __atomic_store_n(&opengate_auth_req,1u,__ATOMIC_RELEASE);
+}
+bool __time_critical_func(ps2_cardman_opengate_auth_pending)(void) {
+    return __atomic_load_n(&opengate_auth_req,__ATOMIC_ACQUIRE)!=0;
+}
+bool ps2_cardman_builtin_active(void) { return opengate_active; }
+bool ps2_cardman_opengate_switch_pending(void) { return opengate_pending; }
+void ps2_cardman_builtin_elf_closed(void) {
+    if (opengate_active && !ps2_mc_opengate_raw_reads()) opengate_finished = true;
+}
+void ps2_cardman_opengate_notify_reset(void) {
+    __atomic_store_n(&opengate_reset_req, true, __ATOMIC_RELAXED);
+}
 
 int current_read_sector = 0, priority_sector = -1;
 
@@ -130,6 +164,7 @@ static bool try_set_game_id_card() {
 }
 
 int ps2_cardman_read_sector(int sector, void *buf512) {
+    if (opengate_active) return opengate_builtin_read((uint32_t)sector, buf512, ps2_mc_opengate_raw_reads());
     if (cardman_fd < 0)
         return -1;
 
@@ -176,6 +211,7 @@ static bool try_set_prev_named_card() {
 }
 
 int ps2_cardman_write_sector(int sector, void *buf512) {
+    if (opengate_active) return opengate_builtin_write((uint32_t)sector, buf512);
     if (cardman_fd < 0)
         return -1;
 
@@ -688,6 +724,28 @@ void ps2_cardman_open(void) {
     needs_update = false;
 
     ensuredirs();
+    if (opengate_pending) {
+        /* The console is booting fresh, so there is no mcman cache to
+         * invalidate: cancel the "ignore next 5 mcman requests" ramp, it would
+         * eat the BIOS's 0x11/0xF3 auth start. */
+        mmceman_mcman_retry_counter = 0;
+        opengate_pending = false;
+        opengate_active = true;
+        opengate_finished = false;
+        cardman_fd = -1;
+        card_size = PS2_CARD_SIZE_64M;
+        sector_count = card_size / BLOCK_SIZE;
+        opengate_builtin_mount();
+        ps2_mc_data_interface_set_sdmode(true);
+        ps2_mc_data_interface_card_changed();
+        ps2_mc_opengate_mount(true);
+        cardman_operation = CARDMAN_OPEN;
+        cardprog_start = time_us_64(); cardprog_pos = 0;
+        if (cardman_cb) cardman_cb(0, false);
+        reset_bin_record(27,0x103); /* done, builtin interface configured */
+        return;
+    }
+    ps2_mc_opengate_mount(false);
 
     ps2_cardman_resolveCardPath(path);
 
@@ -734,6 +792,12 @@ void ps2_cardman_open(void) {
 }
 
 void ps2_cardman_close(void) {
+    if (opengate_active) {
+        opengate_active = opengate_finished = false;
+        opengate_builtin_reset();
+        ps2_mc_opengate_mount(false);
+        return;
+    }
     if (cardman_fd < 0 && template_fd < 0)
         return;
     if (cardman_fd >= 0) {
@@ -961,6 +1025,10 @@ bool ps2_cardman_is_idle(void) {
 }
 
 void ps2_cardman_init(void) {
+    /* OpenGate: present the builtin card from the first access on power-up, and
+     * after a real reset detected while in PS1 mode (see ps1_task()). */
+    opengate_pending = !opengate_started || __atomic_exchange_n(&opengate_reset_req, false, __ATOMIC_RELAXED);
+    opengate_started = true;
     card_variant = settings_get_ps2_variant();
     if (!try_set_boot_card())
         set_default_card();
@@ -968,6 +1036,70 @@ void ps2_cardman_init(void) {
     cardman_operation = CARDMAN_UNKNOWN;
 }
 
+#ifdef OPENGATE_BIOS220_AUTH_RESET
+static void opengate_auth_rearm_task(void) {
+    if(__atomic_load_n(&opengate_auth_req,__ATOMIC_ACQUIRE)!=1u)return;
+    bool accept=!opengate_active && !opengate_pending && !needs_update &&
+                cardman_operation==CARDMAN_IDLE && !mmceman_op_in_progress &&
+                mmceman_callback==NULL;
+    reset_bin_record(25,0x80u | (uint32_t)accept |
+        ((uint32_t)opengate_active<<1)|((uint32_t)opengate_pending<<2)|
+        ((uint32_t)opengate_finished<<3)|((uint32_t)needs_update<<4)|
+        ((uint32_t)cardman_state<<8)|((uint32_t)cardman_operation<<16));
+    if(!accept){
+        __atomic_store_n(&opengate_auth_req,0u,__ATOMIC_RELEASE);
+        reset_bin_record(50,4); /* declined; normal media retained */
+        return;
+    }
+    __atomic_store_n(&opengate_auth_req,2u,__ATOMIC_RELEASE);
+    reset_bin_record(50,2); /* media handoff starts; PIO/auth stay live */
+    /* Core1 has gated all media users, but continues F3/F7/F0/F1/F2. Drain
+     * old operations before closing the file and invalidating its caches.
+     * Do not exit/enter/reset the backend, change term or touch auth state. */
+    ps2_mc_data_interface_flush();
+    ps2_history_tracker_init();
+    ps2_cardman_close();
+    if(!try_set_boot_card())set_default_card();
+    opengate_pending=true;
+    ps2_cardman_open();
+    /* SD-mode builtin is immediately accessible. Finish OPEN bookkeeping
+     * before publishing the fully configured media to Core1. */
+    ps2_cardman_continue();
+    __atomic_store_n(&opengate_auth_req,0u,__ATOMIC_RELEASE);
+    reset_bin_record(27,0x203); /* builtin ready; auth preserved */
+    reset_bin_record(50,3);
+}
+#endif
+
 void ps2_cardman_task(void) {
     ps2_cardman_continue();
+#ifdef OPENGATE_BIOS220_AUTH_RESET
+    opengate_auth_rearm_task();
+#endif
+    /* OpenGate: a real console reset re-presents the builtin card, unless it is
+     * already mounted or pending (then the reset is part of the boot that is
+     * reading it). After it finishes, return to the BOOT card. */
+    bool reset_requested=__atomic_exchange_n(&opengate_reset_req,false,__ATOMIC_RELAXED);
+    if(reset_requested) reset_bin_record(25,(!opengate_active&&!opengate_pending) |
+        ((uint32_t)opengate_active<<1)|((uint32_t)opengate_pending<<2)|
+        ((uint32_t)opengate_finished<<3)|((uint32_t)needs_update<<4)|
+        ((uint32_t)cardman_state<<8)|((uint32_t)cardman_operation<<16));
+    if(reset_requested && !opengate_active && !opengate_pending) {
+        opengate_pending = true;
+        needs_update = true;
+        if (!try_set_boot_card())
+            set_default_card();
+    }
+    /* BOOT/BOOT.ELF is streamed as raw pages (no MMCE close), so detect its
+     * end here: last ELF page requested, then 300 ms without a builtin read.
+     * The quiet window lets boot.irx finish its post-ELF trace pages (hex
+     * digits arrive ~165 ms apart) before the card goes away. */
+    if (opengate_active && !opengate_finished && opengate_builtin_take_elf_done(OPENGATE_RETURN_QUIET_US))
+        opengate_finished = true;
+    /* BOOT/BOOT.ELF was read completely: switch back to the selected card. */
+    if (opengate_active && opengate_finished && !mmceman_op_in_progress) {
+        opengate_builtin_note_card_return();
+        opengate_finished = false;
+        needs_update = true;
+    }
 }
