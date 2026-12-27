@@ -8,9 +8,17 @@ IRX_INC = HERE.parent / "src/ps2/opengate_boot_irx.inc"
 ECC_HEADER = HERE.parent / "src/ps2/card_emu/opengate_ecc_layout.h"
 
 CARD_PAGES = 16384
-IRX_BASE_PAGE = 10400
-ELF_BASE_PAGE = 10500
-MAX_ELF_PAGES = 16352 - ELF_BASE_PAGE
+IRX_BASE_PAGE = 16288
+MAX_ELF_PAGES = 16162
+
+
+def elf_logical_to_phys(p: int) -> int:
+    if p < 508:
+        return 86 + p
+    if p < 10198:
+        off = p - 508
+        return 596 + (off // 510) * 512 + (off % 510)
+    return 10324 + (p - 10198)
 
 ECC_TABLE = [
     0x00,0x87,0x96,0x11,0xa5,0x22,0x33,0xb4,0xb4,0x33,0x22,0xa5,0x11,0x96,0x87,0x00,
@@ -105,7 +113,9 @@ def main():
         if len(elf) > max_bytes:
             sys.exit(f"BOOT.ELF too large for 8 MB card: {len(elf)} > {max_bytes} bytes")
         for i in range(0, len(elf), 512):
-            pages[ELF_BASE_PAGE + i // 512] = elf[i:i + 512].ljust(512, b"\x00")
+            pg = elf_logical_to_phys(i // 512)
+            assert pg not in pages, f"ELF page {pg} collides with filesystem page"
+            pages[pg] = elf[i:i + 512].ljust(512, b"\x00")
 
     erased_page = b"\xff" * 528
     with out_path.open("wb") as f:

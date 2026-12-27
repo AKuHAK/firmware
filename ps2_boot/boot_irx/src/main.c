@@ -25,8 +25,17 @@ static uint32_t og_raw, og_reboot_fn, og_reboot_data;
 #define READ_RAW_PAGE ((read_raw_page_t)og_raw)
 
 #define EE_HANDOFF_SHIM       0x01EF0000u
-#define EE_ELF_BASE_PAGE      10500u
-#define OPENGATE_HANDOVER_PAGE 10499u
+#define OPENGATE_HANDOVER_PAGE 16351u
+#define EE_ELF_MAX_PAGES       16162u
+
+static inline uint32_t elf_logical_to_phys(uint32_t p) {
+    if (p < 508u) return 86u + p;
+    if (p < 10198u) {
+        uint32_t off = p - 508u;
+        return 596u + (off / 510u) * 512u + (off % 510u);
+    }
+    return 10324u + (p - 10198u);
+}
 #define EE_MIN_LOAD_ADDR      0x00100000u
 #define EE_STAGE_MIN          0x01000000u
 #define EE_LOAD_LIMIT         EE_HANDOFF_SHIM
@@ -72,7 +81,9 @@ static __attribute__((noinline)) int dma_one(void *src, uint32_t dest, uint32_t 
 static __attribute__((noinline)) int read_elf_page(uint32_t page, uint8_t *buf) {
     if (mmce_active)
         return mmce_read_page(page, buf);
-    return READ_RAW_PAGE(0, 0, EE_ELF_BASE_PAGE + page, buf);
+    if (page >= EE_ELF_MAX_PAGES)
+        return -1;
+    return READ_RAW_PAGE(0, 0, elf_logical_to_phys(page), buf);
 }
 
 static __attribute__((noinline)) int load_elf(uint32_t *rel) {
@@ -92,7 +103,7 @@ static __attribute__((noinline)) int load_elf(uint32_t *rel) {
     uint32_t phoff = rd32(page_buf, 28);
     uint32_t phentsize = rd16(page_buf, 42);
     uint32_t phnum = rd16(page_buf, 44);
-    const uint32_t file_limit = (16352u - EE_ELF_BASE_PAGE) * 512u;
+    const uint32_t file_limit = mmce_active ? (29u * 1024u * 1024u) : (EE_ELF_MAX_PAGES * 512u);
     if (phentsize != 32u || phnum == 0 || phnum > 8u ||
         phoff < 52u || (phoff & 3u) != 0 ||
         phoff > file_limit || phnum * 32u > file_limit - phoff)

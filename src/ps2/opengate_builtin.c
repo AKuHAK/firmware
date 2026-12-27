@@ -191,6 +191,17 @@ static const uint8_t *lookup(uint32_t page) {
     return gb_blob+gb_pages[lo].offset;
 }
 
+static inline int32_t elf_phys_to_logical(uint32_t phys) {
+    if (phys < 86u || phys >= 16288u) return -1;
+    if (phys < 594u) return (int32_t)(phys - 86u);
+    if (phys < 10324u) {
+        uint32_t off = phys - 594u;
+        if ((off & 511u) < 2u) return -1;
+        return (int32_t)(508u + (off >> 9) * 510u + ((off & 511u) - 2u));
+    }
+    return (int32_t)(10198u + (phys - 10324u));
+}
+
 int opengate_builtin_read(uint32_t page, void *out, bool raw) {
     if (page >= OPENGATE_CARD_PAGES) return -1;
     if (!raw) {
@@ -228,8 +239,9 @@ int opengate_builtin_read(uint32_t page, void *out, bool raw) {
     }
 
     // Dynamic stream for BOOT.ELF if present on SD
-    if (elf_fd >= 0 && page >= OPENGATE_ELF_BASE_PAGE && page < (OPENGATE_ELF_BASE_PAGE + elf_pages)) {
-        uint32_t offset = (page - OPENGATE_ELF_BASE_PAGE) * 512;
+    int32_t elf_rel = elf_phys_to_logical(page);
+    if (elf_fd >= 0 && elf_rel >= 0 && (uint32_t)elf_rel < elf_pages) {
+        uint32_t offset = (uint32_t)elf_rel * 512u;
         memset(out, 0, 512);
         int seek_result = sd_seek(elf_fd, offset, SEEK_SET);
         int read_result = seek_result == 0 ? sd_read(elf_fd, out, 512) : -1;
@@ -239,7 +251,7 @@ int opengate_builtin_read(uint32_t page, void *out, bool raw) {
         if (read_result != (int)expected) trace_once('x');
         if (read_result != (int)expected) { diag = OPENGATE_DIAG_SD_ERROR; opengate_log_note("SD READ ERROR in BOOT.ELF"); }
         else if (diag != OPENGATE_DIAG_SD_ERROR)
-            diag = page == OPENGATE_ELF_BASE_PAGE + elf_pages - 1 ?
+            diag = (uint32_t)elf_rel == elf_pages - 1u ?
                    OPENGATE_DIAG_ELF_END : OPENGATE_DIAG_ELF_READ;
         return 0;
     }
@@ -291,10 +303,10 @@ void __not_in_flash_func(opengate_builtin_note_request)(uint32_t page) {
         trace_note(page);
         return;
     }
-    if (elf_pages == 0u || page < OPENGATE_ELF_BASE_PAGE ||
-        page >= OPENGATE_ELF_BASE_PAGE + elf_pages)
+    int32_t rel_i = elf_phys_to_logical(page);
+    if (elf_pages == 0u || rel_i < 0 || (uint32_t)rel_i >= elf_pages)
         return;
-    uint32_t rel = page - OPENGATE_ELF_BASE_PAGE;
+    uint32_t rel = (uint32_t)rel_i;
     if (rel < 4u)
         trace_push((char)('a' + rel));
     else if (rel != elf_pages - 1u)
