@@ -111,12 +111,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
-    - name: Build OpenGate 8 MB memory card image
+    - name: Build OpenGate 8 MB memory card images (MC + MMCE)
       run: |
         mkdir -p build
-        python3 ps2_boot/make_pcsx2_mcd.py build/opengate-8mb-base.bin
+        python3 ps2_boot/make_pcsx2_mcd.py build/opengate-8mb-mc-base.bin
+        python3 ps2_boot/make_pcsx2_mcd.py --mmce build/opengate-8mb-mmce-base.bin
         cp ps2_boot/make_pcsx2_mcd.py build/
-        zip -j -9 build/opengate-8mb-card.zip build/opengate-8mb-base.bin build/make_pcsx2_mcd.py
+        zip -j -9 build/opengate-8mb-card.zip build/opengate-8mb-mc-base.bin build/opengate-8mb-mmce-base.bin build/make_pcsx2_mcd.py
     - name: Upload OpenGate card artifact
       uses: actions/upload-artifact@v4
       with:
