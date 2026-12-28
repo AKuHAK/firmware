@@ -13,7 +13,7 @@ This branch (`opengate`) is synchronized with **ReNavi** (`sd2psx-firmware`) and
 | `ROMVER` dependence | Version-specific offset tables, profiles, and probes | **ROMVER-free**: dynamic signature lookup across BootROMs |
 | Card image size & source | 64 MB donor `base_card_pages.bin` | **Synthetic 8 MB** (`16,384` pages) from `gen_builtin_data.py` |
 | `opengate_builtin_data.inc` | 1,468 pages (~483 KB blob) | **95 pages (~25 KB blob)** — ~458 KB Flash saved, zero shadow pages |
-| `boot.irx` size | 16,821 bytes | **11,301 bytes** (23 pages) |
+| `boot.irx` size | 16,821 bytes | **11,301 B** (23 pages, MMCE) / **6,685 B** (14 pages, `OPENGATE_NO_MMCE`) |
 | SD debug logging | `OGLOG.TXT` / `GATEB/OB2*.BIN` enabled | Off by default (`OPENGATE_DEBUG_LOGS=OFF` → `OPENGATE_QUIET=1`) |
 | Cross-core flags | Plain booleans | `__atomic_load_n` / `__atomic_store_n` for `opengate_active` and `opengate_pending` |
 | Upstream base | Older `sd2psXtd` 1.5.0 | Merged with `renavi/main` (`06af472`) |
@@ -53,7 +53,7 @@ Generated synthetically by `ps2_boot/gen_builtin_data.py` — no donor `base_car
 | `58` | Fake `MCMAN` cache descriptor table redirecting to `0x00008FE0` (`sysclib`) |
 | `84..85` | `stage1.bin` (1,024 bytes) |
 | `86..16287` | `BOOT.ELF` payload (**16,162 usable pages = 7.89 MB** via O(1) mapping skipping the 20 two-page rootdir clusters `594..595` .. `10322..10323`; up to 29 MB via optional MMCE on `sd2psx`) |
-| `16288..` | `boot.irx` (11,301 bytes, 23 pages) |
+| `16288..` | `boot.irx` (11,301 B / 23 pages for `sd2psx` MMCE; **6,685 B / 14 pages** for regular 8 MB card `OPENGATE_NO_MMCE`) |
 | `16330..16331` | Backup of original 1,024 bytes of `sysclib` (`IOP 0x8FE0..0x93DF`) |
 | `16340..16343` | `stage2_trampoline.bin` (1,856 bytes) |
 | `16351` | `OPENGATE_HANDOVER_PAGE` — signals RP2040 to return to the normal card |
@@ -84,9 +84,9 @@ Generated synthetically by `ps2_boot/gen_builtin_data.py` — no donor `base_car
 - Includes a pure-assembly `mini_loader` at `0x00084000` (no external `sdk_loader.bin` blob).
 
 ### 4.4. `ps2_boot/boot_irx/src/main.c`
-- Works on **any** 8 MB PS2 memory card using raw `MCMAN` page reads (`READ_RAW_PAGE`) with the O(1) `elf_logical_to_phys()` mapping across pages `86..16287` (**7.89 MB**).
-- On `sd2psx`, optionally uses MMCE (`XSIO2MAN >= 0x102`) for faster chunked transfers and `BOOT.ELF` files larger than 7.89 MB (up to 29 MB).
-- Reads `OPENGATE_HANDOVER_PAGE` (`16351`) once complete; on `sd2psx` this triggers returning Slot 1 to the normal card, and on a regular physical card it is a harmless no-op.
+Two variants are built from the same source:
+- **`OPENGATE_NO_MMCE` (regular 8 MB memory card, `6,685` B / 14 pages)**: strips `mmce_reader.h` and `mmce_transport.h`, skips MMCE probing/timeout and the `OPENGATE_HANDOVER_PAGE` read, and reads `BOOT.ELF` directly via `READ_RAW_PAGE` with the O(1) `elf_logical_to_phys()` mapping across pages `86..16287` (**7.89 MB**).
+- **MMCE (`sd2psx`, `11,301` B / 23 pages)**: adds optional MMCE (`XSIO2MAN >= 0x102`) for faster chunked transfers and `BOOT.ELF` files up to 29 MB, falling back to raw `READ_RAW_PAGE` when `XSIO2MAN` is missing or older, and reads `OPENGATE_HANDOVER_PAGE` (`16351`) once complete.
 
 ### 4.5. RP2040 Firmware (`src/ps2/`, `sd2psx` only)
 - Only needed when running OpenGate from `sd2psx` (not used on a regular physical 8 MB card).
@@ -165,8 +165,8 @@ Upstream `PCSX2-magicgate-arm64.app` originally hardcoded `readAndDecryptKeyStor
 > **Card size requirement:** OpenGate uses a synthetic **8 MB** layout (`16,384` pages), so it fits directly on standard **official 8 MB Sony PS2 memory cards**.
 
 ### Step 1 — Download or build the 8 MB image
-- Download `opengate-8mb-card.zip` from **GitHub Actions** artifacts / **Releases** (contains `opengate-8mb-base.bin` + `make_pcsx2_mcd.py`), **or**
-- Build directly with your `BOOT.ELF` (max **7.89 MB** on a physical 8 MB card):
+- Download `opengate-8mb-card.zip` from **GitHub Actions** artifacts / **Releases** (contains the lean `OPENGATE_NO_MMCE` `opengate-8mb-base.bin` + `make_pcsx2_mcd.py`), **or**
+- Build directly with your `BOOT.ELF` (max **7.89 MB** on a physical 8 MB card; pass `--mmce` only if you want the MMCE build instead):
 
 ```sh
 python3 ps2_boot/make_pcsx2_mcd.py path/to/BOOT.ELF opengate-8mb.bin

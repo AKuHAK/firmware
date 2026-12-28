@@ -5,10 +5,13 @@ import pathlib, re, struct, sys
 HERE = pathlib.Path(__file__).resolve().parent
 DATA_INC = HERE.parent / "src/ps2/opengate_builtin_data.inc"
 IRX_INC = HERE.parent / "src/ps2/opengate_boot_irx.inc"
+MC_IRX_INC = HERE / "opengate_mc_boot_irx.inc"
+MC_STAGE2_INC = HERE / "opengate_mc_stage2.inc"
 ECC_HEADER = HERE.parent / "src/ps2/card_emu/opengate_ecc_layout.h"
 
 CARD_PAGES = 16384
 IRX_BASE_PAGE = 16288
+STAGE2_BASE_PAGE = 16340
 MAX_ELF_PAGES = 16162
 
 
@@ -81,24 +84,35 @@ def load_pages(inc_path: pathlib.Path) -> dict:
     return pages
 
 
-def load_irx(inc_path: pathlib.Path) -> bytes:
+def load_c_bytes(inc_path: pathlib.Path, sym: str) -> bytes:
     txt = inc_path.read_text()
-    m = re.search(r"og_boot_irx\[\d+\]\s*=\s*\{(.*?)\};", txt, re.S)
+    m = re.search(rf"{sym}\[\d+\]\s*=\s*\{{(.*?)\}};", txt, re.S)
     return bytes(int(x, 0) for x in re.findall(r"0x[0-9a-fA-F]+", m.group(1)))
 
 
 def main():
-    if len(sys.argv) == 2:
+    args = sys.argv[1:]
+    use_mmce = False
+    if "--mmce" in args:
+        use_mmce = True
+        args.remove("--mmce")
+    if len(args) == 1:
         elf = None
-        out_path = pathlib.Path(sys.argv[1])
-    elif len(sys.argv) == 3:
-        elf = pathlib.Path(sys.argv[1]).read_bytes()
-        out_path = pathlib.Path(sys.argv[2])
+        out_path = pathlib.Path(args[0])
+    elif len(args) == 2:
+        elf = pathlib.Path(args[0]).read_bytes()
+        out_path = pathlib.Path(args[1])
     else:
-        sys.exit(f"usage: {sys.argv[0]} [<BOOT.ELF>] <out.bin>")
+        sys.exit(f"usage: {sys.argv[0]} [--mmce] [<BOOT.ELF>] <out.bin>")
 
     pages = load_pages(DATA_INC)
-    irx = load_irx(IRX_INC)
+    if use_mmce:
+        irx = load_c_bytes(IRX_INC, "og_boot_irx")
+    else:
+        irx = load_c_bytes(MC_IRX_INC, "og_mc_boot_irx")
+        stage2 = load_c_bytes(MC_STAGE2_INC, "og_mc_stage2").ljust(2048, b"\x00")
+        for k in range(4):
+            pages[STAGE2_BASE_PAGE + k] = stage2[k * 512:(k + 1) * 512]
 
     ecc_txt = ECC_HEADER.read_text()
     trig_page = int(re.search(r"OPENGATE_ECC_TRIGGER_PAGE\s+(\d+)u?", ecc_txt).group(1))
@@ -132,7 +146,8 @@ def main():
                 f.write(data)
                 f.write(spare)
     elf_len = len(elf) if elf is not None else 0
-    print(f"wrote {out_path} ({CARD_PAGES * 528} bytes, 8 MB), irx={len(irx)} B, elf={elf_len} B")
+    mode = "mmce" if use_mmce else "no-mmce"
+    print(f"wrote {out_path} ({CARD_PAGES * 528} bytes, 8 MB, {mode}), irx={len(irx)} B, elf={elf_len} B")
 
 
 if __name__ == "__main__":

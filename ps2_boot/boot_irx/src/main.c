@@ -76,11 +76,15 @@ static __attribute__((noinline)) int dma_one(void *src, uint32_t dest, uint32_t 
     return dma_wait(id);
 }
 
+#ifndef OPENGATE_NO_MMCE
 #include "mmce_reader.h"
+#endif
 
 static __attribute__((noinline)) int read_elf_page(uint32_t page, uint8_t *buf) {
+#ifndef OPENGATE_NO_MMCE
     if (mmce_active)
         return mmce_read_page(page, buf);
+#endif
     if (page >= EE_ELF_MAX_PAGES)
         return -1;
     return READ_RAW_PAGE(0, 0, elf_logical_to_phys(page), buf);
@@ -103,13 +107,19 @@ static __attribute__((noinline)) int load_elf(uint32_t *rel) {
     uint32_t phoff = rd32(page_buf, 28);
     uint32_t phentsize = rd16(page_buf, 42);
     uint32_t phnum = rd16(page_buf, 44);
+#ifndef OPENGATE_NO_MMCE
     const uint32_t file_limit = mmce_active ? (29u * 1024u * 1024u) : (EE_ELF_MAX_PAGES * 512u);
+#else
+    const uint32_t file_limit = EE_ELF_MAX_PAGES * 512u;
+#endif
     if (phentsize != 32u || phnum == 0 || phnum > 8u ||
         phoff < 52u || (phoff & 3u) != 0 ||
         phoff > file_limit || phnum * 32u > file_limit - phoff)
         return -1;
+#ifndef OPENGATE_NO_MMCE
     if (mmce_active && (phoff > mmce_length || phnum * 32u > mmce_length - phoff))
         return -1;
+#endif
 
     struct segment { uint32_t offset, addr, filesz, memsz; };
     volatile struct segment segments[8];
@@ -136,8 +146,10 @@ static __attribute__((noinline)) int load_elf(uint32_t *rel) {
             s.memsz > EE_LOAD_LIMIT - s.addr ||
             s.offset > file_limit || s.filesz > file_limit - s.offset)
             return -1;
+#ifndef OPENGATE_NO_MMCE
         if (mmce_active && (s.offset > mmce_length || s.filesz > mmce_length - s.offset))
             return -1;
+#endif
         if (entry >= s.addr && entry - s.addr < s.filesz)
             entry_found = 1;
         needs_stage |= (s.addr & 15u) || s.addr < EE_STAGE_MIN;
@@ -353,6 +365,7 @@ static void boot_worker(void *arg) {
     if (!(sceSifGetMSFlag() & EE_PAYLOAD_BEACON_BIT))
         return;
 
+#ifndef OPENGATE_NO_MMCE
     int mmce_result = mmce_open();
     int use_mmce = (mmce_result == 0);
     int loaded = (mmce_result == -2) ? -3 : load_elf(release);
@@ -363,6 +376,10 @@ static void boot_worker(void *arg) {
     /* Signal RP2040 deterministically to hand over to the normal card in
      * both MMCE and raw-fallback modes. */
     READ_RAW_PAGE(0, 0, OPENGATE_HANDOVER_PAGE, marker);
+#else
+    (void)marker;
+    int loaded = load_elf(release);
+#endif
 
     if (loaded < 0)
         return;
